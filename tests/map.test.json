@@ -1,0 +1,15 @@
+{
+  "build": "../src/main.asm",
+  "waitFor": { "type": "memEquals", "addr": "booted", "hex": "5A", "maxFrames": 120 },
+  "frames": 40,
+  "keys": "5:SPACE*2,12:X*2,18:X*2,24:Z*2",
+  "assert": [
+    { "type": "status", "equals": "ok" },
+    { "type": "haltSynced", "equals": true },
+    { "type": "frameBudget", "maxOverrunFrames": 0 },
+    { "type": "screenChanged", "equals": true },
+    { "type": "memEquals", "addr": "game_state", "hex": "03" },
+    { "type": "memEquals", "addr": "stage_sel", "hex": "01" },
+    { "type": "memEquals", "addr": "stage_done", "hex": "00" }
+  ]
+}
