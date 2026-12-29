@@ -110,8 +110,23 @@ tilepal_loop:
         nextreg 0x43, a
 
         ; ---- decompress Layer 2 background into banks 9,10,11 ----
-        call decompress_bg
+        ld hl, bg_rle_data
+        ld a, 0x12               ; starting page (bank 9)
+        call decompress_l2
         nextreg 0x56, 0          ; restore MMU slots 6/7 to bank 0
+        nextreg 0x57, 1
+
+        ; ---- decompress stage map background into banks 12,13,14 ----
+        ; map.rle lives in bank 0 (0xC000); copy it to free bank 5 RAM
+        ; at 0x6A00 before remapping slots 6/7 for the decompression.
+        ld hl, map_rle_data
+        ld de, 0x6A00
+        ld bc, map_rle_len
+        ldir
+        ld hl, 0x6A00
+        ld a, 0x18               ; starting page (bank 12)
+        call decompress_l2
+        nextreg 0x56, 0
         nextreg 0x57, 1
 
         ; ---- upload sprite patterns (8 slots x 256 bytes) ----
@@ -141,18 +156,9 @@ sprpat_loop:
         nextreg 0x30, 0          ; scroll X LSB
         nextreg 0x2F, 0          ; scroll X MSB
         nextreg 0x31, 0          ; scroll Y
-        ld a, 0x08               ; reset tilemap clip pointer (bit 3)
-        nextreg 0x1C, a
-        ld a, 16                 ; clip X1 (global x 32)
-        nextreg 0x1B, a
-        ld a, 143                ; clip X2 (global x 287)
-        nextreg 0x1B, a
-        ld a, 32                 ; clip Y1 (global y 32)
-        nextreg 0x1B, a
-        ld a, 55                 ; clip Y2 (global y 55: 3 rows)
-        nextreg 0x1B, a
+        call set_clip_top
 
-        ; ---- copper upload ----
+        ; ---- copper upload (base program with straight road) ----
         xor a
         nextreg 0x62, a          ; mode 0 stop
         nextreg 0x61, a          ; copper address low = 0
@@ -166,6 +172,10 @@ copper_loop:
         ld a, b
         or c
         jr nz, copper_loop
+        ld hl, copper_data       ; working copy patched every frame
+        ld de, cu_buf
+        ld bc, copper_len
+        ldir
         ld a, 0xC0               ; mode 3: start + reset each frame
         nextreg 0x62, a
 
@@ -221,7 +231,9 @@ main_loop:
         jr z, do_title
         cp 1
         jr z, do_race
-        call finish_update
+        cp 2
+        jr z, do_finish
+        call map_update
         jr main_loop
 do_title:
         call title_update
@@ -229,80 +241,91 @@ do_title:
 do_race:
         call race_update
         jr main_loop
+do_finish:
+        call finish_update
+        jr main_loop
 
 ; ----------------------------------------------------------------------------
-; Background RLE decompressor (PackBits: ctrl<0x80 literal len=ctrl+1,
-; ctrl>=0x80 repeat len=(ctrl&0x7f)+1). Outputs 49152 bytes across 3 Layer 2
-; banks mapped at 0xC000.
+; Layer 2 RLE decompressor. Each 16384-byte chunk is PackBits-compressed
+; independently by tools/gen_assets.py, so no packet crosses an MMU page
+; boundary and the hot loops need no wrap checks.
+;   ctrl<0x80: literal, len = ctrl+1
+;   ctrl>=0x80: repeat, len = (ctrl&0x7f)+1
+; HL = source, A = starting MMU page (0x12 banks 9-11, 0x18 banks 12-14).
 ; ----------------------------------------------------------------------------
-decompress_bg:
-        ld hl, bg_rle_data
-        ld de, 0xC000
+decompress_l2:
+        ld (rle_src), hl
+        ld (rle_base_page), a
+        ld hl, (rle_src)
         xor a
         ld (l2_chunk), a
-        ld a, 0x12
+        ld a, (rle_base_page)
         nextreg 0x56, a
         inc a
         nextreg 0x57, a
-rle_loop:
+dcl_chunk_loop:
+        ld de, 0xC000
+        xor a
+        ld (rle_left), a
+        ld a, 0x40               ; 16384 output bytes per chunk
+        ld (rle_left+1), a
+        call rle_decode_chunk
+        ld a, (l2_chunk)
+        inc a
+        cp 3
+        ret z
+        ld (l2_chunk), a
+        add a, a
+        ld b, a
+        ld a, (rle_base_page)
+        add a, b
+        nextreg 0x56, a
+        inc a
+        nextreg 0x57, a
+        jr dcl_chunk_loop
+
+; Decode one 16384-byte chunk from (HL) to 0xC000-0xFFFF.
+rle_decode_chunk:
         ld a, (hl)
         inc hl
         bit 7, a
         jr nz, rle_run
         ; literal packet
-        inc a                    ; count = ctrl+1
+        inc a
+        ld c, a
         ld b, a
 rle_lit:
         ld a, (hl)
         inc hl
         ld (de), a
         inc de
-        ld a, d
-        or e
-        jr nz, rle_lit_nowrap
-        call rle_next_chunk
-        ret z                    ; done (Z set)
-rle_lit_nowrap:
         djnz rle_lit
-        jr rle_loop
+        jr rle_packet_done
 rle_run:
         and 0x7f
         inc a
+        ld c, a
         ld b, a
-        ld c, (hl)
+        ld a, (hl)
         inc hl
 rle_run_loop:
-        ld a, c
         ld (de), a
         inc de
-        ld a, d
-        or e
-        jr nz, rle_run_nowrap
-        call rle_next_chunk
-        ret z
-rle_run_nowrap:
         djnz rle_run_loop
-        jr rle_loop
-
-; Called when DE wraps from 0xFFFF to 0. Maps the next pair of pages and
-; sets DE=0xC000. Returns Z if all 3 chunks done (NZ otherwise).
-rle_next_chunk:
-        ld a, (l2_chunk)
-        inc a
-        cp 3
-        jr z, rle_chunk_done
-        ld (l2_chunk), a
-        add a, a
-        add a, 0x12
-        nextreg 0x56, a
-        inc a
-        nextreg 0x57, a
-        ld de, 0xC000
-        xor a                    ; NZ (A != 0? set A=1)
-        inc a                    ; A=1 -> NZ
-        ret
-rle_chunk_done:
-        xor a                    ; Z
+rle_packet_done:
+        ; rle_left -= C (16-bit)
+        ld a, (rle_left)
+        sub c
+        ld (rle_left), a
+        ld a, (rle_left+1)
+        sbc a, 0
+        ld (rle_left+1), a
+        ld a, (rle_left)
+        or a
+        jr nz, rle_decode_chunk
+        ld a, (rle_left+1)
+        or a
+        jr nz, rle_decode_chunk
         ret
 
 ; ----------------------------------------------------------------------------
@@ -358,6 +381,41 @@ in_fire_on:
         ld a, 1
         ld (in_fire), a
 in_no_fire:
+        ; left edge = in_left & !prev_left
+        xor a
+        ld (in_left_edge), a
+        ld (in_right_edge), a
+        ld a, (in_left)
+        ld b, a
+        ld a, (prev_left)
+        ld c, a
+        ld a, b
+        or a
+        jr z, in_le_done
+        ld a, c
+        or a
+        jr nz, in_le_done
+        ld a, 1
+        ld (in_left_edge), a
+in_le_done:
+        ld a, b
+        ld (prev_left), a
+        ; right edge = in_right & !prev_right
+        ld a, (in_right)
+        ld b, a
+        ld a, (prev_right)
+        ld c, a
+        ld a, b
+        or a
+        jr z, in_re_done
+        ld a, c
+        or a
+        jr nz, in_re_done
+        ld a, 1
+        ld (in_right_edge), a
+in_re_done:
+        ld a, b
+        ld (prev_right), a
         ; edge = in_fire & !fire_prev
         ld a, (in_fire)
         ld b, a
@@ -509,6 +567,416 @@ w4_h_done:
         ret
 
 ; ----------------------------------------------------------------------------
+; Tilemap clip windows
+; ----------------------------------------------------------------------------
+set_clip_top:
+        ld a, 0x08               ; reset tilemap clip pointer (bit 3)
+        nextreg 0x1C, a
+        ld a, 16                 ; X1 (global x 32)
+        nextreg 0x1B, a
+        ld a, 143                ; X2 (global x 287)
+        nextreg 0x1B, a
+        ld a, 32                 ; Y1 (global y 32)
+        nextreg 0x1B, a
+        ld a, 55                 ; Y2 (3 rows: HUD)
+        nextreg 0x1B, a
+        ret
+
+set_clip_full:
+        ld a, 0x08
+        nextreg 0x1C, a
+        ld a, 16
+        nextreg 0x1B, a
+        ld a, 143
+        nextreg 0x1B, a
+        ld a, 32
+        nextreg 0x1B, a
+        ld a, 223                ; Y2 = full 192px display
+        nextreg 0x1B, a
+        ret
+
+; ----------------------------------------------------------------------------
+; Road curves (copper scroll in rows 96..127 + sprite offsets)
+; ----------------------------------------------------------------------------
+; A = screen y (0..255) -> A = signed horizontal road offset (0 if y outside)
+curve_at_y:
+        sub 96
+        jr c, curve_at_y_zero
+        cp 32
+        jr nc, curve_at_y_zero
+        ld hl, curve_off
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld a, (hl)
+        ret
+curve_at_y_zero:
+        xor a
+        ret
+
+; curve_off[t] = (curve_now * curve_shape[t]) >> 8, t=0..31
+curve_compute_offsets:
+        ld iy, curve_shape_data
+        ld ix, curve_off
+        ld b, 32
+cco_loop:
+        ld a, (curve_now)
+        or a
+        jr z, cco_zero
+        jp m, cco_neg
+        ld d, a
+        ld e, (iy+0)
+        mul d, e
+        ld a, d
+        jr cco_store
+cco_neg:
+        neg
+        ld d, a
+        ld e, (iy+0)
+        mul d, e
+        ld a, d
+        neg
+        jr cco_store
+cco_zero:
+        xor a
+cco_store:
+        ld (ix+0), a
+        inc iy
+        inc ix
+        djnz cco_loop
+        ret
+
+; Patch the 32 scroll-X value bytes in cu_buf with -curve_off[t]
+copper_patch_scroll:
+        ld hl, cu_buf + 377
+        ld de, curve_off
+        ld b, 4
+cps_loop1:
+        ld a, (de)
+        neg
+        ld (hl), a
+        inc de
+        push de
+        ld de, 14
+        add hl, de
+        pop de
+        djnz cps_loop1
+        ld hl, cu_buf + 423
+        ld b, 28
+cps_loop2:
+        ld a, (de)
+        neg
+        ld (hl), a
+        inc de
+        inc hl
+        inc hl
+        inc hl
+        inc hl
+        djnz cps_loop2
+        ret
+
+; Upload cu_buf to copper memory at address 0 (keeps mode 3 running; cpc is
+; untouched because the mode does not change).
+copper_upload:
+        ld a, 0xC0               ; mode 3, addr high bits = 0
+        nextreg 0x62, a
+        xor a
+        nextreg 0x61, a          ; addr low = 0
+        ld hl, cu_buf
+        ld bc, copper_len
+cu_up_loop:
+        ld a, (hl)
+        nextreg 0x60, a
+        inc hl
+        dec bc
+        ld a, b
+        or c
+        jr nz, cu_up_loop
+        ret
+
+; Straight road: zero curve, patch and upload copper
+curve_zero:
+        xor a
+        ld (curve_now), a
+        ld (curve_target), a
+        call curve_compute_offsets
+        call copper_patch_scroll
+        call copper_upload
+        ret
+
+; Advance curve segment every 40 m, ease curve_now toward target, then
+; recompute offsets and push copper list.
+curve_update:
+        ld hl, (dist_m)
+        ld de, (curve_next_dist)
+        or a
+        sbc hl, de
+        jr c, cu_no_seg
+        ld hl, (curve_next_dist)
+        ld de, 40
+        add hl, de
+        ld (curve_next_dist), hl
+        ld a, (curve_idx)
+        inc a
+        and 15
+        ld (curve_idx), a
+        ld hl, curve_pattern
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld a, (hl)               ; signed pattern -64..64
+        or a
+        jr z, cu_targ_zero
+        jp m, cu_pat_neg
+        ld d, a
+        ld a, (stage_curve)
+        ld e, a
+        mul d, e
+        ld b, 6
+        bsrl de, b
+        ld a, e
+        jr cu_set_targ
+cu_pat_neg:
+        neg
+        ld d, a
+        ld a, (stage_curve)
+        ld e, a
+        mul d, e
+        ld b, 6
+        bsrl de, b
+        ld a, e
+        neg
+        jr cu_set_targ
+cu_targ_zero:
+        xor a
+cu_set_targ:
+        ld (curve_target), a
+cu_no_seg:
+        ; ease curve_now toward curve_target by 1 px/frame (signed diff)
+        ld a, (curve_now)
+        ld c, a
+        ld a, (curve_target)
+        sub c
+        jr z, cu_do_offsets
+        jp m, cu_targ_less
+        ld a, c
+        inc a
+        ld (curve_now), a
+        jr cu_do_offsets
+cu_targ_less:
+        ld a, c
+        dec a
+        ld (curve_now), a
+cu_do_offsets:
+        call curve_compute_offsets
+        call copper_patch_scroll
+        call copper_upload
+        ret
+
+; ----------------------------------------------------------------------------
+; Stage map screen (game_state = 3)
+; ----------------------------------------------------------------------------
+enter_map:
+        ld a, 3
+        ld (game_state), a
+        ld a, 12                 ; map background banks 12,13,14
+        nextreg 0x12, a
+        xor a
+        nextreg 0x16, a
+        nextreg 0x17, a
+        nextreg 0x71, a
+        call curve_zero          ; straight map (no scroll split)
+        call set_clip_full
+        call map_redraw
+        ret
+
+map_update:
+        ld a, (in_left_edge)
+        or a
+        jr z, map_no_left
+        ld a, (stage_sel)
+        or a
+        jr z, map_no_left
+        dec a
+        ld (stage_sel), a
+        call map_redraw
+map_no_left:
+        ld a, (in_right_edge)
+        or a
+        jr z, map_no_right
+        ld a, (stage_sel)
+        cp 4
+        jr nc, map_no_right
+        inc a
+        ld (stage_sel), a
+        call map_redraw
+map_no_right:
+        ld a, (in_fire_edge)
+        or a
+        jr z, map_draw
+        call start_race
+        ret
+map_draw:
+        call map_sprites
+        call upload_sprites_27
+        ret
+
+map_redraw:
+        ld hl, ROW4
+        ld de, map_row4
+        ld c, 2                  ; yellow title
+        call put_str
+        ; row5: ETAPA n: NAME        DDDDM
+        ld hl, ROW5
+        ld de, blank_row
+        ld c, 0
+        call put_str
+        ld hl, ROW5
+        ld de, map_etapa
+        ld c, 0
+        call put_str
+        ld a, (stage_sel)
+        inc a
+        ld hl, ROW5 + 12         ; relative col 6
+        ld e, 2
+        call w1
+        ld hl, ROW5 + 14         ; relative col 7
+        ld de, map_colon
+        ld c, 0
+        call put_str
+        ; name (padded to 10 chars), stride 11 in stage_names
+        ld a, (stage_sel)
+        ld d, a
+        ld e, 11
+        mul d, e
+        ld hl, stage_names
+        add hl, de
+        ld d, h
+        ld e, l
+        ld hl, ROW5 + 18         ; relative col 9
+        ld c, 0
+        call put_str
+        ; distance from stage_goals[stage_sel]
+        ld a, (stage_sel)
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, stage_goals
+        add hl, de
+        ld c, (hl)
+        inc hl
+        ld b, (hl)
+        ld hl, ROW5 + 48         ; relative col 24
+        ld e, 2
+        call w4
+        ld hl, ROW5 + 56         ; relative col 28
+        ld de, map_m
+        ld c, 0
+        call put_str
+        ; row6: controls
+        ld hl, ROW6
+        ld de, map_row6
+        ld c, 0
+        call put_str
+        call map_draw_numbers
+        ret
+
+; Write stage numbers 1..5 centred on their map markers; colours:
+; cyan = completed, yellow = selected, white = pending.
+map_draw_numbers:
+        ld iy, map_markers
+        xor a
+        ld (map_idx), a
+mdn_loop:
+        ; choose attr
+        ld hl, bit_tbl
+        ld a, (map_idx)
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld a, (hl)
+        ld b, a
+        ld a, (stage_done)
+        and b
+        jr nz, mdn_col_done
+        ld a, (stage_sel)
+        ld b, a
+        ld a, (map_idx)
+        cp b
+        jr z, mdn_col_sel
+        ld a, 0                  ; white
+        jr mdn_set_attr
+mdn_col_done:
+        ld a, 8                  ; cyan (colour 4)
+        jr mdn_set_attr
+mdn_col_sel:
+        ld a, 2                  ; yellow (colour 1)
+mdn_set_attr:
+        ld (map_attr), a
+        ; col = (mx - 4 + 32) >> 3
+        ld a, (iy+0)
+        sub 4
+        add a, 32
+        srl a
+        srl a
+        srl a
+        ld c, a
+        ; row = (my - 4 + 32) >> 3
+        ld a, (iy+1)
+        sub 4
+        add a, 32
+        srl a
+        srl a
+        srl a
+        ld d, a
+        ld e, 80
+        mul d, e                 ; DE = row * 80
+        ex de, hl
+        ld a, c
+        add a, a                 ; col * 2
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld de, 0x6000
+        add hl, de
+        ld a, (map_idx)
+        add a, 0x31              ; '1'..'5'
+        ld (hl), a
+        inc hl
+        ld a, (map_attr)
+        ld (hl), a
+        ld de, 2
+        add iy, de
+        ld a, (map_idx)
+        inc a
+        ld (map_idx), a
+        cp 5
+        jr nz, mdn_loop
+        ret
+
+; Flag cursor sprite over selected stage marker
+map_sprites:
+        call clear_spr_buf
+        ld iy, map_markers
+        ld a, (stage_sel)
+        add a, a
+        ld e, a
+        ld d, 0
+        add iy, de
+        ld a, (iy+0)
+        sub 2                    ; pole base at marker centre
+        ld h, a
+        ld a, (iy+1)
+        sub 15
+        ld l, a
+        ld b, 0                  ; palette scheme 0
+        ld c, 7                  ; flag pattern
+        ld e, 0                  ; 1x
+        ld d, 0
+        call emit_sprite
+        ret
+
+; ----------------------------------------------------------------------------
 ; Title / finish scene
 ; ----------------------------------------------------------------------------
 show_title:
@@ -530,7 +998,7 @@ title_update:
         ld a, (in_fire_edge)
         or a
         jr z, title_go
-        call start_race
+        call enter_map
         ret
 title_go:
         call scene_sprites
@@ -621,6 +1089,19 @@ finish_enter:
         xor a
         ld (blink_tick), a
         ld (blink_state), a
+        ; mark current stage as completed
+        ld a, (stage_sel)
+        ld e, a
+        ld d, 0
+        ld hl, bit_tbl
+        add hl, de
+        ld a, (hl)
+        ld b, a
+        ld a, (stage_done)
+        or b
+        ld (stage_done), a
+        ; straighten the road for the finish screen
+        call curve_zero
         ld hl, ROW4
         ld de, finish_row4
         ld c, 2
@@ -641,7 +1122,14 @@ finish_update:
         ld a, (in_fire_edge)
         or a
         jr z, finish_go
-        call start_race
+        ; advance to next stage in the tour (if any) and open the map
+        ld a, (stage_sel)
+        cp 4
+        jr nc, fin_map
+        inc a
+        ld (stage_sel), a
+fin_map:
+        call enter_map
         ret
 finish_go:
         call scene_sprites
@@ -655,6 +1143,48 @@ finish_go:
 start_race:
         ld a, 1
         ld (game_state), a
+        ; race background banks 9,10,11 and top-3-row HUD clip
+        ld a, 9
+        nextreg 0x12, a
+        nextreg 0x16, 0
+        nextreg 0x17, 0
+        nextreg 0x71, 0
+        call set_clip_top
+        ; load stage parameters (stage_sel)
+        ld a, (stage_sel)
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, stage_goals
+        add hl, de
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        ld (goal_m), de
+        ld a, (stage_sel)
+        ld e, a
+        ld d, 0
+        ld hl, stage_curves
+        add hl, de
+        ld a, (hl)
+        ld (stage_curve), a
+        ld hl, stage_bonus_tbl
+        add hl, de
+        ld a, (hl)
+        ld (stage_bonus), a
+        ; reset curve state (start with a straight 40 m)
+        xor a
+        ld (curve_now), a
+        ld (curve_target), a
+        ld a, (stage_sel)
+        ld b, a
+        add a, a
+        add a, b
+        and 15
+        ld (curve_idx), a
+        ld hl, 40
+        ld (curve_next_dist), hl
+        call curve_zero
         xor a
         ld (dist_acc), a
         ld (dist_m), a
@@ -673,11 +1203,22 @@ start_race:
         ld (speed), a
         ld a, 128
         ld (px), a
-        ; opponents
+        ; opponents (with stage speed bonus)
         ld hl, init_opps_data
         ld de, opps
         ld bc, 36
         ldir
+        ld iy, opps
+        ld b, 6
+        ld a, (stage_bonus)
+        ld c, a
+stage_bonus_loop:
+        ld a, (iy+2)
+        add a, c
+        ld (iy+2), a
+        ld de, 6
+        add iy, de
+        djnz stage_bonus_loop
         ; props + dashes
         call init_props
         ; HUD templates
@@ -820,6 +1361,7 @@ no_dist_inc:
         call finish_enter
         ret
 not_finished:
+        call curve_update
 
         ; ---- sprites + gameplay ----
         call clear_spr_buf
@@ -900,6 +1442,9 @@ opp_no_ov:
         call rand8
         and 0x0F
         add a, 32
+        ld b, a
+        ld a, (stage_bonus)
+        add a, b
         ld (iy+2), a
         call rand8
         and 7
@@ -1014,7 +1559,13 @@ lane_center:
 lane_signed_ready:
         ld a, 128
         add a, c
-        ld (iy+5), a             ; center x
+        ld (tmp_x), a
+        ld a, (opp_y)
+        call curve_at_y
+        ld b, a
+        ld a, (tmp_x)
+        add a, b
+        ld (iy+5), a             ; center x (with road curve offset)
         ; top-left x = cx - size/2
         ld a, (opp_size)
         srl a
@@ -1175,6 +1726,11 @@ prop_right:
         add a, b
 prop_cx_ok:
         ld c, a                  ; C = cx
+        ; follow the road curve in the distance
+        ld a, (iy+0)
+        call curve_at_y
+        add a, c
+        ld c, a
         ; scale & size by type/y
         ld a, (iy+1)
         cp 5
@@ -1309,6 +1865,12 @@ dash_s_done:
         ld hl, dash_x_tbl
         add hl, de
         ld a, (hl)
+        ld (tmp_x), a
+        ld a, (iy+0)
+        call curve_at_y
+        ld b, a
+        ld a, (tmp_x)
+        add a, b
         ld h, a
         ld a, (iy+0)
         ld l, a
@@ -1619,8 +2181,27 @@ blank_row:     db "                                ", 0
 race_row4:     db "DIST 0000M POS 7/7 TIME 00:00   ", 0
 race_row5:     db "SPD 00KMH STM ----------        ", 0
 finish_row4:   db "          FINISH!               ", 0
-finish_row5:   db "      PRESS SPACE TO RACE       ", 0
+finish_row5:   db "      PRESS SPACE FOR MAP       ", 0
 finish_row6:   db "  Z/X STEER   SPACE SPRINT      ", 0
+map_row4:      db "         MAPA D'ETAPES          ", 0
+map_row6:      db " Z/X TRIAR   SPACE COMENCAR     ", 0
+map_etapa:     db "ETAPA ", 0
+map_colon:     db ": ", 0
+map_m:         db "M", 0
+
+; Stage table (index = stage_sel 0..4)
+stage_names:
+        db "PLA       ", 0
+        db "COSTES    ", 0
+        db "PIRINEUS  ", 0
+        db "ALPS      ", 0
+        db "RIVIERA   ", 0
+stage_goals:    dw 400, 550, 700, 800, 1000
+stage_curves:   db 16, 30, 44, 48, 34
+stage_bonus_tbl: db 0, 1, 2, 3, 4
+bit_tbl:        db 1, 2, 4, 8, 16
+; signed curve targets every 40 m, in units of 1/64 of stage amplitude
+curve_pattern:  db 0, 36, 52, 30, 0, -40, -56, -34, 0, 50, 64, 38, -30, -52, -24, 0
 
 init_opps_data:
         ; gap_lo, gap_hi, speed, lane, pal, x
@@ -1687,6 +2268,8 @@ copper_data:   INCBIN "../assets/copper.bin"
 copper_data_end:
 copper_len     EQU copper_data_end - copper_data
 gap_y_data:    INCBIN "../assets/gap_y.bin"
+map_markers:   INCBIN "../assets/map_markers.bin"
+curve_shape_data: INCBIN "../assets/curve_shape.bin"
 
 ; ----------------------------------------------------------------------------
 ; RAM variables (inside the image; zero-initialised on load)
@@ -1700,6 +2283,25 @@ in_right:       db 0
 in_fire:        db 0
 in_fire_edge:   db 0
 fire_prev:      db 0
+in_left_edge:   db 0
+in_right_edge:  db 0
+prev_left:      db 0
+prev_right:     db 0
+stage_sel:      db 0
+stage_done:     db 0
+stage_bonus:    db 0
+stage_curve:    db 0
+curve_now:      db 0
+curve_target:   db 0
+curve_idx:      db 0
+curve_next_dist: dw 40
+curve_off:      ds 32
+tmp_x:          db 0
+map_idx:        db 0
+map_attr:       db 0
+rle_src:        dw 0
+rle_base_page:  db 0
+rle_left:       dw 0
 pedal_cnt:      db 0
 pedal_frame:    db 0
 speed:          db 40
@@ -1741,3 +2343,13 @@ opps:           ds 36
 props:          ds 48
 dash_y:         ds 8
 spr_buf:        ds 135
+cu_buf:         ds 538
+
+; ----------------------------------------------------------------------------
+; Extra data in bank 0 (mapped at 0xC000 after the init restores MMU)
+; ----------------------------------------------------------------------------
+        ORG 0xC000
+map_rle_data:
+        INCBIN "../assets/map.rle"
+map_rle_end:
+map_rle_len     EQU map_rle_end - map_rle_data
