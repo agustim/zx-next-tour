@@ -2,15 +2,20 @@
 """Generador d'assets per al joc TOUR (ZX Spectrum Next).
 
 Genera, sense dependencies externes:
-  assets/bg.rle       el mateix fons comprimit amb PackBits
-  assets/l2_pal.bin   paleta Layer 2 (256 entrades x 2 bytes, format 0x44)
-  assets/spr_pal.bin  paleta d'sprites (16 esquemes x 16 colors)
-  assets/spr_pat.bin  patrons 16x16x8bpp (slots 0..7)
-  assets/font.bin     tipus de lletra 8x8 1bpp (ASCII 32..95, 64 glifs)
-  assets/tile_pal.bin paleta del tilemap (32 entrades: parells transparent/color)
-  assets/copper.bin   programa de copper (degradat del sol per linies)
-  assets/gap_y.bin    taula gap(0..255 metres) -> coordenada Y de pantalla
-  tools/out/*.png     previsualitzacions (no necessaries per compilar)
+  assets/bg.rle         fons de cursa 256x192 comprimit PackBits per blocs de
+                        16384 bytes (3 bancs de Layer 2)
+  assets/map.rle        mapa d'etapes 256x192 comprimit igual (bancs 12..14)
+  assets/map_markers.bin coordenades (x,y) dels 5 marcadors d'etapa
+  assets/curve_shape.bin perfil quadratic de corba per a les files 96..127
+  assets/l2_pal.bin     paleta Layer 2 (256 entrades x 2 bytes, format 0x44)
+  assets/spr_pal.bin    paleta d'sprites (16 esquemes x 16 colors)
+  assets/spr_pat.bin    patrons 16x16x8bpp (slots 0..7)
+  assets/font.bin       tipus de lletra 8x8 1bpp (ASCII 32..95, 64 glifs)
+  assets/tile_pal.bin   paleta del tilemap (32 entrades: parells transparent/color)
+  assets/copper.bin     copper: degradat del sol (66..99) + scroll X per linia
+                        (96..127) amb placeholders que el joc reescriu
+  assets/gap_y.bin      taula gap(0..255 metres) -> coordenada Y de pantalla
+  tools/out/*.png       previsualitzacions (no necessaries per compilar)
 
 Els PNG es generen amb zlib pur (sense PIL).
 """
@@ -312,7 +317,7 @@ bg_flat = bytes(bg[y][x] for y in range(H) for x in range(W))
 # ---------------------------------------------------------------------------
 # Compressio PackBits
 # ---------------------------------------------------------------------------
-def packbits(data):
+def packbits_chunk(data):
     out = bytearray()
     i = 0
     n = len(data)
@@ -340,10 +345,165 @@ def packbits(data):
     return bytes(out)
 
 
+def packbits(data):
+    """Compress each 16384-byte Layer 2 chunk independently so the runtime
+    decompressor can remap MMU pages between chunks without mid-packet wraps."""
+    out = bytearray()
+    for off in range(0, len(data), 16384):
+        out += packbits_chunk(data[off:off + 16384])
+    return bytes(out)
+
+
 bg_rle = packbits(bg_flat)
 with open(os.path.join(ASSETS, "bg.rle"), "wb") as f:
     f.write(bg_rle)
 print(f"bg raw={len(bg_flat)} rle={len(bg_rle)} ({100*len(bg_rle)/len(bg_flat):.1f}%)")
+
+# ---------------------------------------------------------------------------
+# Mapa d'etapes (segon fons Layer 2, bancs 12..14)
+# ---------------------------------------------------------------------------
+MAPCOL = {
+    "sea": add_l2(0, 2, 4),
+    "sea_dark": add_l2(0, 1, 3),
+    "sea_line": add_l2(0, 3, 5),
+    "land": add_l2(1, 4, 2),
+    "land2": add_l2(2, 5, 2),
+    "coast": add_l2(0, 1, 1),
+    "route": add_l2(7, 6, 1),
+    "route_s": add_l2(4, 3, 0),
+    "marker": add_l2(6, 1, 1),
+    "marker_s": add_l2(3, 0, 0),
+    "mtn": add_l2(2, 2, 1),
+    "snow": add_l2(7, 7, 7),
+}
+
+MPOLY = [
+    (105, 30), (140, 28), (175, 36), (200, 46), (214, 62), (218, 84),
+    (206, 98), (214, 116), (220, 134), (210, 148), (192, 158), (170, 164),
+    (150, 158), (130, 162), (112, 162), (92, 156), (72, 150), (58, 138),
+    (56, 120), (64, 104), (52, 92), (40, 82), (50, 72), (64, 66),
+    (58, 54), (72, 44), (88, 38),
+]
+
+
+def in_poly(px, py, poly):
+    inside = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > py) != (yj > py):
+            xint = xi + (py - yi) * (xj - xi) / (yj - yi)
+            if px < xint:
+                inside = not inside
+        j = i
+    return inside
+
+
+mp = [[MAPCOL["sea"]] * W for _ in range(H)]
+# mar amb algunes línies d'onades
+for wy in range(8, H, 24):
+    for wx in range(6 + (wy % 7), W - 6, 34):
+        for k in range(6):
+            if 0 <= wx + k < W and not in_poly(wx + k, wy, MPOLY):
+                mp[wy][wx + k] = MAPCOL["sea_line"]
+# terra (França)
+for y in range(H):
+    for x in range(W):
+        if in_poly(x, y, MPOLY):
+            mp[y][x] = MAPCOL["land"]
+# relleu central (Massís Central) amb taques de land2
+for cy, cx, ry, rx in [(112, 122, 12, 20), (94, 168, 8, 16)]:
+    for y in range(cy - ry, cy + ry + 1):
+        for x in range(cx - rx, cx + rx + 1):
+            if 0 <= x < W and 0 <= y < H:
+                if in_poly(x, y, MPOLY) and ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
+                    mp[y][x] = MAPCOL["land2"]
+# costa
+land_snapshot = [row[:] for row in mp]
+for y in range(1, H - 1):
+    for x in range(1, W - 1):
+        if land_snapshot[y][x] in (MAPCOL["land"], MAPCOL["land2"]):
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if land_snapshot[y + dy][x + dx] == MAPCOL["sea"]:
+                    mp[y][x] = MAPCOL["coast"]
+                    break
+
+
+def draw_disk(cx, cy, r, col):
+    for y in range(cy - r, cy + r + 1):
+        for x in range(cx - r, cx + r + 1):
+            if 0 <= x < W and 0 <= y < H and (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
+                mp[y][x] = col
+
+
+def draw_tri(cx, base_y, w, h, col, snow=False):
+    for yy in range(h):
+        half = int((yy + 1) * (w / 2) / h)
+        for xx in range(cx - half, cx + half + 1):
+            y = base_y - yy
+            if 0 <= xx < W and 0 <= y < H:
+                mp[y][xx] = col
+    if snow:
+        for yy in range(max(1, h // 2), h):
+            half = int((yy + 1) * (w / 2) / h)
+            for xx in range(cx - half, cx + half + 1):
+                y = base_y - yy
+                if 0 <= xx < W and 0 <= y < H and (y % 2 == 0 or yy > h - 2):
+                    mp[y][xx] = MAPCOL["snow"]
+
+
+# Pirineus i Alps
+for px_, by, w_, h_ in [(98, 154, 16, 11), (116, 158, 18, 13), (134, 154, 14, 10)]:
+    draw_tri(px_, by, w_, h_, MAPCOL["mtn"], snow=True)
+for px_, by, w_, h_ in [(192, 142, 18, 14), (208, 138, 16, 12)]:
+    draw_tri(px_, by, w_, h_, MAPCOL["mtn"], snow=True)
+
+# Recorregut de les etapes
+MARKERS = [(148, 52), (60, 84), (100, 148), (188, 132), (164, 148)]
+route_pts = [
+    MARKERS[0], (116, 60), (84, 68), MARKERS[1], (52, 106), (70, 132),
+    MARKERS[2], (128, 152), (160, 146), MARKERS[3], (180, 142), MARKERS[4],
+]
+
+
+def draw_thick_line(x0, y0, x1, y1, col, r=1):
+    steps = max(abs(x1 - x0), abs(y1 - y0), 1)
+    for s in range(steps + 1):
+        t = s / steps
+        x = round(x0 + (x1 - x0) * t)
+        y = round(y0 + (y1 - y0) * t)
+        draw_disk(x, y, r, col)
+
+
+for i in range(len(route_pts) - 1):
+    x0, y0 = route_pts[i]
+    x1, y1 = route_pts[i + 1]
+    draw_thick_line(x0, y0, x1, y1, MAPCOL["route_s"], 2)
+for i in range(len(route_pts) - 1):
+    x0, y0 = route_pts[i]
+    x1, y1 = route_pts[i + 1]
+    draw_thick_line(x0, y0, x1, y1, MAPCOL["route"], 1)
+for mx, my in MARKERS:
+    draw_disk(mx, my, 8, MAPCOL["marker_s"])
+    draw_disk(mx, my, 7, MAPCOL["marker"])
+
+mp_flat = bytes(mp[y][x] for y in range(H) for x in range(W))
+map_rle = packbits(mp_flat)
+with open(os.path.join(ASSETS, "map.rle"), "wb") as f:
+    f.write(map_rle)
+with open(os.path.join(ASSETS, "map_markers.bin"), "wb") as f:
+    for mx, my in MARKERS:
+        f.write(bytes((mx, my)))
+print(f"map raw={len(mp_flat)} rle={len(map_rle)} ({100*len(map_rle)/len(mp_flat):.1f}%)")
+
+# Perfil de corba: desplaçament horitzontal per fila (y=96..127)
+curve_shape = bytearray()
+for t in range(32):
+    curve_shape.append(int(round(((31 - t) / 31) ** 2 * 255)))
+with open(os.path.join(ASSETS, "curve_shape.bin"), "wb") as f:
+    f.write(curve_shape)
 
 # ---------------------------------------------------------------------------
 # Paleta Layer 2 en format 0x44 (2 bytes per entrada)
@@ -620,6 +780,7 @@ FONT5X7 = {
     " ": ["     "] * 7,
     "!": ["  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "     ", "  #  "],
     "#": [" # # ", " # # ", "#####", " # # ", "#####", " # # ", " # # "],
+    "'": ["  #  ", "  #  ", " #   ", "     ", "     ", "     ", "     "],
     "%": ["##  #", "## # ", "   # ", "  #  ", " #   ", " # ##", "#  ##"],
     "-": ["     ", "     ", "     ", "#####", "     ", "     ", "     "],
     ".": ["     ", "     ", "     ", "     ", "     ", " ##  ", " ##  "],
@@ -718,33 +879,61 @@ with open(os.path.join(ASSETS, "tile_pal.bin"), "wb") as f:
     f.write(tile_pal_bytes)
 
 # ---------------------------------------------------------------------------
-# Programa de copper: degradat del sol per linies 66..99
-# Entrada 240 = cos del sol, 241 = halo (auto-increment en escriure 0x44)
+# Programa de copper:
+#   - línia 0: scroll X = 0
+#   - línies 66..99: degradat del sol (paleta 240 cos, 241 halo)
+#   - línies 96..127: scroll X per línia (corbes de la carretera), amb
+#     placeholders a 0 que el joc reescriu cada frame a cu_buf
+#   - línia 128: scroll X = 0
+# Offsets dels bytes de valor del scroll (verificats més avall):
+#   t=0..3  -> 377, 391, 405, 419  (línies 96..99, stride 14)
+#   t=4..31 -> 423, 427, ..., 531  (línies 100..127, stride 4)
 # ---------------------------------------------------------------------------
 copper = bytearray()
-first_line = 66
-last_line = 100
-for line in range(first_line, last_line):
-    # WAIT line, dot 0: 1hhhhhhv vvvvvvvv  (h=0)
-    copper.append(0x80 | ((line >> 8) & 1))
+scroll_offsets = []
+
+
+def emit_wait(line, h=0):
+    copper.append(0x80 | ((h & 0x3F) << 1) | ((line >> 8) & 1))
     copper.append(line & 0xFF)
-    # MOVE 0x40, 240 (index de paleta)
-    copper.append(0x40)
-    copper.append(240)
-    # color del cos del sol: de groc clar a dalt a taronja a baix
-    t = (line - first_line) / max(1, last_line - 1 - first_line)
-    body_r = 7
-    body_g = round(7 - 2 * t)
-    body_b = round(5 - 3 * t)
-    lo, hi = colour9_bytes(body_r, body_g, body_b)
-    copper += bytes([0x44, lo, 0x44, hi])
-    # halo: taronja/vermell més fosc
-    halo_r = round(7 - 1 * t)
-    halo_g = round(5 - 3 * t)
-    halo_b = round(4 - 2 * t)
-    lo, hi = colour9_bytes(halo_r, halo_g, halo_b)
-    copper += bytes([0x44, lo, 0x44, hi])
+
+
+def emit_move(reg, val, track_scroll=False):
+    copper.append(reg & 0x7F)
+    if track_scroll:
+        scroll_offsets.append(len(copper))
+    copper.append(val & 0xFF)
+
+
+def emit_sun(line):
+    t = (line - 66) / max(1, 99 - 66)
+    emit_move(0x40, 240)
+    body = (7, round(7 - 2 * t), round(5 - 3 * t))
+    lo, hi = colour9_bytes(*body)
+    copper.extend([0x44, lo, 0x44, hi])
+    halo = (round(7 - 1 * t), round(5 - 3 * t), round(4 - 2 * t))
+    lo, hi = colour9_bytes(*halo)
+    copper.extend([0x44, lo, 0x44, hi])
+
+
+emit_wait(0)
+emit_move(0x16, 0)
+for ln in range(66, 96):
+    emit_wait(ln)
+    emit_sun(ln)
+for ln in range(96, 100):
+    emit_wait(ln)
+    emit_sun(ln)
+    emit_move(0x16, 0, track_scroll=True)
+for ln in range(100, 128):
+    emit_wait(ln)
+    emit_move(0x16, 0, track_scroll=True)
+emit_wait(128)
+emit_move(0x16, 0)
 copper += bytes([0xFF, 0xFF])  # HALT
+expected_first4 = [377, 391, 405, 419]
+assert scroll_offsets[:4] == expected_first4, scroll_offsets[:4]
+assert scroll_offsets[4:] == [423 + 4 * i for i in range(28)], scroll_offsets[4:]
 with open(os.path.join(ASSETS, "copper.bin"), "wb") as f:
     f.write(copper)
 print(f"copper={len(copper)} bytes")
@@ -797,6 +986,17 @@ for y in range(H):
     for _ in range(SCALE):
         pix.append(row)
 write_png(os.path.join(OUT, "bg_preview.png"), W * SCALE, H * SCALE, pix)
+
+# preview del mapa d'etapes a 2x
+mpix = []
+for y in range(H):
+    row = []
+    for x in range(W):
+        c = rgb_of(l2_pal[mp[y][x]])
+        row.extend([c] * SCALE)
+    for _ in range(SCALE):
+        mpix.append(row)
+write_png(os.path.join(OUT, "map_preview.png"), W * SCALE, H * SCALE, mpix)
 
 # preview d'sprites: graella de patrons amb l'esquema 1 (lider) i 0 per props
 PS = 4
