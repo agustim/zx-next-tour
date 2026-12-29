@@ -377,13 +377,58 @@ MAPCOL = {
     "snow": add_l2(7, 7, 7),
 }
 
-MPOLY = [
-    (105, 30), (140, 28), (175, 36), (200, 46), (214, 62), (218, 84),
-    (206, 98), (214, 116), (220, 134), (210, 148), (192, 158), (170, 164),
-    (150, 158), (130, 162), (112, 162), (92, 156), (72, 150), (58, 138),
-    (56, 120), (64, 104), (52, 92), (40, 82), (50, 72), (64, 66),
-    (58, 54), (72, 44), (88, 38),
+def ll2px(lon, lat):
+    """Converteix lon/lat (graus) a píxels del mapa 256x192, amb aspecte
+    realista (1 grau de longitud ~ 10 px, 1 grau de latitud ~ 14.5 px)."""
+    return (int(round(128 + (lon - 2.2) * 10.0)),
+            int(round(100 - (lat - 46.2) * 14.5)))
+
+
+# Contorn detallat de França metropolitana (costes i fronteres, sentit horari
+# des de Dunkerque): Canal de la Mànega, Cotentin, Bretanya, Atlàntic,
+# Pirineus, Mediterrani, Alps, Jura, Rin, Bèlgica i Luxemburg.
+FRANCE_LL = [
+    (2.55, 51.09), (2.37, 51.03), (1.85, 50.95), (1.58, 50.72), (1.60, 50.20),
+    (1.37, 50.06), (1.08, 49.92), (0.70, 49.85), (0.10, 49.50), (-0.25, 49.30),
+    (-0.85, 49.35), (-1.15, 49.50), (-1.25, 49.70), (-1.65, 49.68), (-1.90, 49.55),
+    (-1.65, 49.30), (-1.55, 49.00), (-1.70, 48.65), (-2.00, 48.70), (-2.30, 48.65),
+    (-2.75, 48.58), (-3.05, 48.78), (-3.40, 48.80), (-3.80, 48.72), (-4.20, 48.68),
+    (-4.55, 48.55), (-4.78, 48.40), (-4.49, 48.39), (-4.42, 48.25), (-4.73, 48.04),
+    (-4.35, 47.80), (-3.90, 47.80), (-3.37, 47.75), (-3.12, 47.48), (-2.80, 47.55),
+    (-2.20, 47.25), (-2.15, 47.00), (-1.80, 46.50), (-1.45, 46.30), (-1.15, 46.16),
+    (-1.05, 45.80), (-1.05, 45.60), (-1.15, 45.20), (-1.20, 44.70), (-1.25, 44.50),
+    (-1.45, 43.90), (-1.55, 43.50), (-1.75, 43.35),
+    # Pirineus (frontera amb Espanya)
+    (-1.45, 43.05), (-1.05, 42.97), (-0.65, 42.85), (-0.25, 42.78), (0.25, 42.78),
+    (0.70, 42.60), (1.10, 42.65), (1.50, 42.55), (1.85, 42.55), (2.20, 42.45),
+    (2.60, 42.42), (3.00, 42.45), (3.17, 42.43),
+    # Mediterrani (Cerbère -> Menton)
+    (3.05, 42.70), (3.00, 43.00), (3.25, 43.15), (3.55, 43.30), (3.70, 43.40),
+    (4.00, 43.55), (4.20, 43.45), (4.60, 43.35), (4.95, 43.40), (5.35, 43.30),
+    (5.55, 43.20), (5.90, 43.08), (6.15, 43.08), (6.45, 43.20), (6.65, 43.25),
+    (7.00, 43.55), (7.25, 43.70), (7.50, 43.78),
+    # Alps / frontera amb Itàlia
+    (7.55, 44.00), (7.10, 44.35), (6.85, 44.50), (6.70, 44.85), (6.95, 45.05),
+    (6.80, 45.25), (6.85, 45.55), (6.87, 45.83), (6.90, 46.10), (6.85, 46.40),
+    (6.50, 46.35), (6.20, 46.25), (6.14, 46.20), (6.00, 46.30), (6.07, 46.48),
+    (6.00, 46.65), (6.35, 46.85), (6.65, 47.05), (6.85, 47.25), (7.05, 47.42),
+    (7.35, 47.45), (7.55, 47.55),
+    # Jura / Rin / frontera amb Alemanya
+    (7.60, 47.75), (7.60, 48.05), (7.75, 48.30), (7.90, 48.55), (8.20, 48.90),
+    (7.90, 49.05), (7.60, 49.10), (7.20, 49.15), (6.90, 49.20), (6.65, 49.30),
+    (6.40, 49.45), (6.20, 49.50), (6.00, 49.45), (5.80, 49.55), (5.70, 49.30),
+    (5.40, 49.55), (5.00, 49.60),
+    # Bèlgica i nord fins a Dunkerque
+    (4.85, 49.75), (4.80, 50.00), (4.40, 50.05), (4.15, 50.20), (4.00, 50.35),
+    (3.80, 50.50), (3.60, 50.50), (3.30, 50.72), (2.90, 50.70), (2.60, 50.82),
 ]
+CORSE_LL = [
+    (9.40, 43.00), (9.45, 42.70), (9.50, 42.20), (9.40, 41.80), (9.30, 41.50),
+    (9.15, 41.38), (8.90, 41.55), (8.75, 41.90), (8.60, 42.20), (8.75, 42.55),
+    (9.20, 42.80),
+]
+MPOLY = [ll2px(lo, la) for lo, la in FRANCE_LL]
+CORSE = [ll2px(lo, la) for lo, la in CORSE_LL]
 
 
 def in_poly(px, py, poly):
@@ -401,26 +446,30 @@ def in_poly(px, py, poly):
     return inside
 
 
+def in_france(x, y):
+    return in_poly(x, y, MPOLY) or in_poly(x, y, CORSE)
+
+
 mp = [[MAPCOL["sea"]] * W for _ in range(H)]
-# mar amb algunes línies d'onades
+# mar amb algunes línies d'onades (només fora de terra)
 for wy in range(8, H, 24):
     for wx in range(6 + (wy % 7), W - 6, 34):
         for k in range(6):
-            if 0 <= wx + k < W and not in_poly(wx + k, wy, MPOLY):
+            if 0 <= wx + k < W and not in_france(wx + k, wy):
                 mp[wy][wx + k] = MAPCOL["sea_line"]
-# terra (França)
+# terra (França metropolitana + Còrsega)
 for y in range(H):
     for x in range(W):
-        if in_poly(x, y, MPOLY):
+        if in_france(x, y):
             mp[y][x] = MAPCOL["land"]
-# relleu central (Massís Central) amb taques de land2
-for cy, cx, ry, rx in [(112, 122, 12, 20), (94, 168, 8, 16)]:
+# relleu interior (Massís Central i Morvan) amb taques de land2
+for cy, cx, ry, rx in [(112, 134, 14, 20), (86, 144, 8, 12)]:
     for y in range(cy - ry, cy + ry + 1):
         for x in range(cx - rx, cx + rx + 1):
             if 0 <= x < W and 0 <= y < H:
-                if in_poly(x, y, MPOLY) and ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
+                if in_france(x, y) and ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
                     mp[y][x] = MAPCOL["land2"]
-# costa
+# costa (píxels de terra tocant a mar)
 land_snapshot = [row[:] for row in mp]
 for y in range(1, H - 1):
     for x in range(1, W - 1):
@@ -454,17 +503,19 @@ def draw_tri(cx, base_y, w, h, col, snow=False):
                     mp[y][xx] = MAPCOL["snow"]
 
 
-# Pirineus i Alps
-for px_, by, w_, h_ in [(98, 154, 16, 11), (116, 158, 18, 13), (134, 154, 14, 10)]:
+# Pirineus i Alps (sobre el relleu, a prop de les fronteres)
+for px_, by, w_, h_ in [(96, 150, 14, 10), (112, 156, 18, 12), (130, 152, 14, 10)]:
     draw_tri(px_, by, w_, h_, MAPCOL["mtn"], snow=True)
-for px_, by, w_, h_ in [(192, 142, 18, 14), (208, 138, 16, 12)]:
+for px_, by, w_, h_ in [(176, 130, 16, 11), (172, 116, 18, 13), (168, 102, 14, 10)]:
     draw_tri(px_, by, w_, h_, MAPCOL["mtn"], snow=True)
 
-# Recorregut de les etapes
-MARKERS = [(148, 52), (60, 84), (100, 148), (188, 132), (164, 148)]
+# Recorregut de les etapes (coordenades alineades a la graella del tilemap)
+MARKERS = [(132, 60), (60, 68), (100, 140), (164, 108), (180, 132)]
 route_pts = [
-    MARKERS[0], (116, 60), (84, 68), MARKERS[1], (52, 106), (70, 132),
-    MARKERS[2], (128, 152), (160, 146), MARKERS[3], (180, 142), MARKERS[4],
+    MARKERS[0], (116, 68), (108, 74), (96, 72), (76, 68), MARKERS[1],
+    (68, 78), (82, 84), (94, 86), (100, 100), (100, 112), (102, 126),
+    MARKERS[2], (112, 146), (130, 140), (140, 124), (150, 112), MARKERS[3],
+    (172, 118), (178, 126), MARKERS[4],
 ]
 
 

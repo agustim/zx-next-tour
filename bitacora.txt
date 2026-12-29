@@ -356,7 +356,7 @@ Descripció:
 ---------------------------------------------------------------
 Descripció:
   - Specs actualitzades/noves: smoke, map, race, sprint, stages, finish (6).
-    Totes amb waitFor booted=0x5A (readyAtFrame=25).
+    Totes amb waitFor booted=0x5A (readyAtFrame=26).
   - `zxs test tests --json` -> total=6 passed=6 failed=0.
   - `zxs build --json` -> ok; build/main.bin 19693 bytes (0x8000..0xC000
     còpia principal + map.rle a 0xC000, sense solapar).
@@ -367,6 +367,26 @@ Descripció:
   - Captures regenerades: map.png, race.png, curve.png, finish.png
     (finish_row5 ara "PRESS SPACE FOR MAP"). Revisió visual de totes.
   - Commits git: feat(curves+map), test, docs.
+
+2026-12-30 — 10. Contorn de França molt més acurat al mapa
+------------------------------------------------------------
+Descripció:
+  Substituït el polígon simplificat del mapa per un contorn detallat de
+  França metropolitana (~125 vèrtexs en lon/lat) projectat amb aspecte
+  realista: x = 128 + (lon-2.2)*10, y = 100 - (lat-46.2)*14.5
+  (1° lon ≈ 10 px, 1° lat ≈ 14.5 px). Inclou Canal de la Mànega, península
+  de Cotentin, Bretanya amb Brest/Pointe du Raz, costa atlàntica fins a
+  Hendaye, Pirineus, golf del Lleó, Costa Blava, Alps, llac de Ginebra,
+  Jura, Rin/Alsàcia, Lorena, Bèlgica i el nord fins a Dunkerque.
+  Afegida Còrsega com a illa independent. Relleu (Massís Central i Morvan),
+  Pirineus/Alps i recorregut de les etapes reposicionats a les noves
+  coordenades; marcadors alineats a la graella 8x8 del tilemap:
+  1 PLA (132,60) ~ París, 2 COSTES (60,68) ~ Brest, 3 PIRINEUS (100,140),
+  4 ALPS (164,108), 5 RIVIERA (180,132). map.rle = 3.635 bytes (cap a
+  0x6A00 de banc 5; límit 0x1500 = 5.376).
+  Verificat: `python3 tools/gen_assets.py`, `zxs build --json`,
+  `zxs test tests --json` (6/6, readyAtFrame=26), captura
+  docs/screenshots/map.png revisada visualment; `zxs verify --json` OK.
 
 Pendent / següents passos (idees, res obligatori)
 -------------------------------------------------
