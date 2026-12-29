@@ -1,15 +1,14 @@
 {
   "build": "../src/main.asm",
-  "machine": "zxnext",
-  "frames": 10,
+  "waitFor": { "type": "memEquals", "addr": "booted", "hex": "5A", "maxFrames": 120 },
+  "frames": 40,
   "assert": [
     { "type": "status", "equals": "ok" },
     { "type": "haltSynced", "equals": true },
     { "type": "frameBudget", "maxOverrunFrames": 0 },
-    { "type": "borderColor", "equals": 2 },
     { "type": "screenChanged", "equals": true },
-    { "type": "memEquals", "addr": "0x9000", "hex": "2A" },
-    { "type": "memEquals", "addr": "0x9001", "hex": "84" },
-    { "type": "memInRange", "addr": "0x9002", "min": 1, "max": 20 }
+    { "type": "memEquals", "addr": "game_state", "hex": "00" },
+    { "type": "memEquals", "addr": "px", "hex": "80" },
+    { "type": "memInRange", "addr": "frame_ctr", "size": 2, "min": 1, "max": 1000 }
   ]
 }
