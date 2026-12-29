@@ -1,0 +1,288 @@
+BITACORA — Projecte "TOUR" (ZX Spectrum Next, zx-vibes / zxs)
+================================================================
+
+Aquest document registra, pas a pas, què s'ha fet al projecte perquè un altre
+agent (o humà) pugui reprendre'l fàcilment. Cada entrada porta data, títol i
+descripció, i indica com s'ha verificat.
+
+Objectiu del projecte
+---------------------
+Joc de ciclisme vist des de darrere (estil Tour de França) per a ZX Spectrum
+Next, aprofitant al màxim les capacitats del maquinari:
+  - Layer 2 256x192x8bpp amb paleta de 9 bits (256 colors)
+  - 128 sprites hardware (patrons 16x16x8bpp, escalat X/Y independent,
+    palette offset de 4 bits per esquema de mallot)
+  - Tilemap hardware en mode text com a HUD (finestra de clip, prioritat)
+  - Copper per a degradat de paleta per línia (el sol de la posta de sol)
+  - Z80N (NEXTREG, SWAPNIB, MUL D,E, BSRL DE,B) i turbo 7 MHz (NextReg 0x07=1)
+  - AY-3-8910 per a efectes de so (fanfàrria, ding d'avançament, xiulet de caiguda)
+  - IM 2 propi en direct boot (no hi ha ROM NextZXOS ni ISR a 0x0038)
+
+Estat actual: JUGABLE I VERIFICAT
+---------------------------------
+- `zxs verify --json` retorna exit 0 (build + run 300 frames + 4 specs de test).
+- `zxs build --nex --json` genera build/main.nex; `zxs run --machine zxnext
+  --nex build/main.nex --frames 80` arrenca bé (haltSynced, 0 overruns).
+- Captures finals a docs/screenshots/{title,race,finish}.png (scale 3, border).
+- Controls: Z o O (esquerra), X o P (dreta), SPACE (start / esprintar),
+  també Kempston (esquerra/dreta/foc). SPACE mantingut = esprint (gasta
+  stamina); en acabar la cursa (1000 m), SPACE torna a començar.
+- HUD (tilemap, 3 files a dalt): DIST (m), POS (1..7), TIME mm:ss;
+  SPD (km/h), STM (barra de 10 cel·les verda/vermella).
+- Mecànica: 6 rivals amb gap en metres (8.8 fix), carrils 0..4, velocitats
+  34..44; avançar-los dona ding i millora POS; xocar amb un rival (mateix
+  carril i gap ~0) dona xiulet de soroll, baixa la velocitat, gasta stamina
+  i empeny el jugador; els rivals reapareixen al davant al cap d'uns metres.
+  Arbres, senyals de km, espectadors i banderes passen als costats amb
+  perspectiva; les línies discontínues del centre també.
+
+Entorn i comandes clau
+----------------------
+- Toolkit: /home/agusti/Projects/personal/zx-vibes (zxs 0.8.0; el binari al
+  PATH apunta a packages/toolkit/bin/zxs.js del repo local).
+- Directori del joc: /home/agusti/Projects/personal/spectrum-games/tour
+- Cicle de treball:
+    cd tour
+    zxs build --json
+    zxs build --nex --json
+    zxs test tests --json
+    zxs verify --json
+    zxs run --frames 110 --keys "30:SPACE*3,50:X*12,60:SPACE*15" \
+        --screenshot docs/screenshots/race.png --scale 3 --border --json
+    zxs preview --watch            ; revisió humana al navegador
+- Notes Next:
+  * Direct boot: cal IM 2 propi (pàgina RAM 0x20 a 0x0000, vector a 0x00FF,
+    I=0, im 2, ei). El joc ho fa a l'init.
+  * Els ports 0x303B i 0x123B es decodifiquen exactes (cal `OUT (C),A` amb
+    BC=port); els ports 0x57/0x5B (sprites) i 0x1F (Kempston) per byte baix.
+  * AY: 0xFFFD (selecció registre) i 0xBFFD (dada) també exactes -> OUT (C),A.
+  * La paleta que escriu el copper és la seleccionada per NextReg 0x43
+    bits 6-4; després de pujar la paleta del tilemap (banc 3) cal tornar a
+    seleccionar el banc 1 (Layer 2) abans d'activar el copper.
+  * Els valors de `frameBudget` es mesuren en T-states de CPU (no escalen
+    amb el turbo). El frame a 7 MHz és 139.776 T; el pitjor frame del joc
+    ocupa ~40.000 T, així que hi ha marge de sobres.
+
+Arquitectura gràfica
+--------------------
+- Pantalla activa renderitzada: 256x192 (finestra global 32..287 x 32..223).
+- Layer 2: bancs 9,10,11 (pàgines MMU 0x12..0x17). El fons de 48 KiB es
+  descomprimeix al boot amb RLE PackBits (assets/bg.rle, 3.978 bytes, 8,1%
+  de 49.152) mapejant les pàgines a 0xC000-0xFFFF (slots MMU 6/7) i
+  restaurant després les pàgines 0,1. Pila a 0x7F00 (dins banc 5, zona lliure).
+- Paleta Layer 2 (banc 1, 0x43=0x10): 24 bandes de cel (gradient posta de
+  sol), colors de muntanyes/gespa/asfalt, i entrades 240/241 que el copper
+  reescriu per línia per fer el degradat del sol; 242 per al glow estàtic.
+- Sprites: 8 patrons 16x16x8bpp (slots 0..7): rider A/B (pedaleig), arbre
+  conífer, arbre rodó, línia de carretera, senyal de km, espectador, bandera.
+  Paleta d'sprites (banc 2): 16 esquemes de 16 colors; l'esquema 0 és per a
+  props i els 1..9 per a mallots (groc líder, verd, vermell, blau, blanc,
+  taronja, cian, rosa, lila). El rider usa índexs 1..15 i el palette offset
+  tria l'esquema. 27 sprites actius en cursa: 6 rivals, 12 props, 6 línies
+  i el jugador (l'últim, per quedar a sobre). Buffer de 135 bytes pujat cada
+  frame per OUT (0x57) després de seleccionar sprite 0 via port 0x303B.
+  Nota: per usar patrons 8-bit i escalat cal E=1 (byte3 bit6) i byte4 amb
+  bit7=0 (H=0 = 8-bit), bits 4-3 escala X, bits 2-1 escala Y, bit0 Y8.
+- Tilemap: mode text 1-bit (0x6B=0x89: enable+text+force top), mapa a banc 5
+  offset 0x2000 (CPU 0x6000), definicions a offset 0x0800 (CPU 0x4800),
+  font 8x8 64 glifs ASCII 32..95 a 0x4900. Finestra de clip 0x1B:
+  X1=16,X2=143,Y1=32,Y2=55 (3 files de 8px = 24px a dalt de tot). Paleta
+  tilemap banc 3: 16 parells (index parell = color transparent 0x1C6 que
+  >>1 = 0xE3; index senar = color del text); attr de cel·la = color*2.
+  Així s'escriu text blanc/groc/verd/vermell directament al mapa (adreces
+  ROW4=0x6148, ROW5=0x6198, ROW6=0x61E8) sense tocar Layer 2.
+- Copper: 410 bytes generats per Python (assets/copper.bin): per a cada línia
+  66..99 escriu WAIT línia dot 0, selecciona 0x40=240, escriu dos bytes 0x44
+  per al cos del sol i dos més per al halo (auto-increment a 241). Mode 3
+  (0x62=0xC0) reinicia el CPC cada frame. Verificat visualment: el sol té
+  degradat vertical groc->taronja.
+- Prioritat de capes: NextReg 0x15=0x11 -> ordre USL (U=tilemap HUD a dalt,
+  S=sprites, L=Layer 2 al fons), sprites actius, sense over-border. ULA
+  deshabilitada (0x68=0x80).
+
+Mapa de fitxers
+---------------
+- src/main.asm          codi complet (binari 11.604 bytes, cap < 16 KiB de banc 2)
+- tools/gen_assets.py   generador pur Python (sense PIL/numpy) d'assets i
+                        previsualitzacions PNG (tools/out/)
+- assets/bg.rle         fons Layer 2 comprimit (PackBits)
+- assets/l2_pal.bin     paleta Layer 2 (256 x 2 bytes per protocol 0x44)
+- assets/spr_pal.bin    paleta sprites (256 x 2 bytes)
+- assets/spr_pat.bin    patrons de sprites (8 x 256 bytes)
+- assets/font.bin       font 8x8 (64 glifs)
+- assets/tile_pal.bin   paleta tilemap (32 x 2 bytes)
+- assets/copper.bin     llista de copper (410 bytes)
+- assets/gap_y.bin      taula gap(0..255 m) -> Y pantalla (96+1056/(gap+24))
+- tests/*.test.json     smoke (títol), race (inici+direcció+distància),
+                        sprint (esprint+stamina+canvi carril), finish (meta
+                        curta via setup goal_m)
+- docs/screenshots/     title.png, race.png, finish.png (captures reals)
+- bitacora.txt          aquest document
+
+Variables RAM útils (etiquetes al SLD; adreces canvien si s'edita el codi!)
+---------------------------------------------------------------------------
+game_state (0=títol, 1=cursa, 2=meta), booted (0x5A quan l'init ha acabat;
+els tests l'esperen amb waitFor), px (centre X del jugador, 86..170),
+speed (40 base, 58 esprint, 24/18 penalització), stamina (0..100),
+dist_m (16-bit, metres; objectiu goal_m=1000 per defecte, els tests el poden
+sobreescriure amb setup), dist_acc, crash_timer, overtakes, ahead (rivals
+per davant), secs/mins, pedal_frame, opps (6 x 6 bytes: gap_lo, gap_hi,
+speed, lane, pal, x), props (12 x 4: y, type, side, pad), dash_y (6),
+spr_buf (27 x 5). Per llegir-les: `zxs symbols --json` i `zxs mem
+--state .zxs/x.zxstate read <addr>`. NO fer servir adreces fixes de la
+bitàcola: s'han de consultar al SLD.
+
+Historial d'entrades
+====================
+
+2026-12-29 — 01. Scaffold inicial del projecte Next
+----------------------------------------------------
+Descripció:
+  Creat tour amb `zxs new tour --template next` dins
+  /home/agusti/Projects/personal/spectrum-games. Genera zx.config.json
+  (machine zxnext, entry src/main.asm, org 0x8000), src/main.asm starter,
+  tests/smoke.test.json, AGENTS.md/CLAUDE.md. Verificat amb
+  `zxs verify --json` (OK, 300 frames, haltSynced, overrun 0). Repo git
+  inicialitzat dins tour; commit 7aed155.
+
+2026-12-29 — 02. Disseny gràfic i generador d'assets (tools/gen_assets.py)
+---------------------------------------------------------------------------
+Descripció:
+  Escrit un generador Python pur (zlib per PNG, sense dependències) que
+  produeix:
+  - Fons Layer 2 256x192 pintat per codi: 24 bandes de cel de posta de sol
+    (indigo -> lila -> taronja), sol amb cos/halo/glow, serralada llunyana
+    amb neu i cares il·luminades, turons mitjans/propers, prat amb bandes
+    de perspectiva i flors, carretera en trapezi amb línies blanques i
+    vorades vermelles/blanques, i casetes diminutes als turons. Comprimit
+    amb PackBits a 3.978 bytes (8,1%).
+  - Paletes 9-bit RGB333 en format 0x44 (l2_pal 256, spr_pal 256 amb 16
+    esquemes, tile_pal 32).
+  - 8 patrons de sprite 16x16 hex: rider A/B (mallot, casc, braços, culot,
+    cames alternes, roda), 2 arbres, línia curta (4x2 px), senyal de km,
+    espectador, bandera.
+  - Font 8x8 1bpp (ASCII 32..95) per al tilemap.
+  - Programa de copper (410 bytes) amb degradat del sol línia a línia.
+  - Taula gap->Y de pantalla.
+  - Previsualitzacions PNG a tools/out/ (esborrades del control de versions:
+    afegit tools/out/ a .gitignore). S'ha eliminat assets/bg.bin (49 KiB no
+    usat pel build; el build només necessita bg.rle).
+  Verificació visual amb les previsualitzacions PNG (read de tools/out).
+
+2026-12-29 — 03. Implementació del joc complet (src/main.asm)
+--------------------------------------------------------------
+Descripció:
+  Escrit tot el joc en Z80/Z80N (11.604 bytes, cap dins els 16 KiB de banc 2):
+  - init: DI, SP=0x7F00, turbo 7 MHz (0x07=1), configuració de vídeo
+    (Layer 2 visible 256x192, ULA oculta, prioritat USL, sprites on,
+    transparència 0), puja les 3 paletes (bancs 1/2/3) amb protocol
+    0x44, descomprimeix el fons RLE a bancs 9-11 via slots MMU 6/7,
+    restaura MMU, puja 8 patrons de sprite per port 0x5B, copia la font a
+    banc 5, configura tilemap text + clip 3 files, puja copper i mode 3,
+    activa tilemap, inicialitza AY (0x84=1, silenci), estat títol, IM 2
+    propi (pàgina 0x20 a 0x0000, vector 0x00FF, I=0) i flag booted=0x5A.
+  - Bucle principal: halt (sincronia 50 Hz via ISR que incrementa frame_ctr),
+    anim_update (pedaleig segons velocitat), read_input (files teclat
+    Z/X, O/P, SPACE + Kempston 0x1F, amb flanc de foc), sfx_tick, i
+    dispatcher d'estats títol/cursa/meta.
+  - Títol: text TOUR DE FRANCE / PRESS SPACE TO START / Z/X STEER   SPACE
+    SPRINT (parpelleig cada 30 frames), 3 ciclistes + 2 arbres animats;
+    SPACE arrenca cursa amb fanfàrria AY.
+  - Cursa: temporitzador mm:ss, direcció Z/X/O/P/Kempston (px 86..170 a
+    2 px/frame), esprint amb SPACE (speed 40->58, stamina -1/frame, recupera
+    +1 cada 4 frames), distància amb acumulador (speed/64 m/frame; en
+    desbordar dist_acc suma 4 m), meta a goal_m (1000 m per defecte).
+  - Rivals (6): gap 8.8 signed, delta=(opp_speed-speed)*4, rebase si
+    gap_hi<=-10, overtakes + ding en creuar de positiu a negatiu, posició
+    = 1 + rivals amb gap_hi>=0, col·lisió si gap_hi 0/-1 i |x-oppx|<20:
+    crash_timer=25, speed=18, stamina-25, rival -8 m, push del jugador
+    ±6 px, so de soroll AY; escala 1x/2x segons Y; carrils a -3/4, -3/8, 0,
+    +3/8, +3/4 de l'amplada de carretera (hw = 4 + t + t/8).
+  - Props (12: 8 arbres + 4 senyals/espectadors/banderes): dy amb Z80N
+    MUL+BSRL: ((speed*(t+16))+128)>>9, mínim 1 px; reset escalonat
+    (96 + prop_idx&7); escala 1x/2x/4x (arbres) o 1x/2x (altres); x segons
+    vora de carretera + 12, amb clamp a pantalla.
+  - Línies (6): 4x4 px lluny (X 2x, Y 1x), 8x8 mig, 8x16 a prop; dy igual
+    amb (t+16); reset escalonat; x centrada a 128.
+  - HUD: escriptors de dígits w1/w2/w4 (restes successives) i put_str al
+    mapa del tilemap; barra STM de 10 cel·les '#'/'-' verda si stamina>=40
+    si no vermella.
+  - Meta: pantalla FINISH!, "PRESS SPACE TO RACE", instruccions, 3
+    ciclistes + arbres i fanfàrria; SPACE reinicia una cursa.
+  - Àudio: ay_write (D=reg, E=val per OUT (C),A a 0xFFFD/0xBFFD),
+    seqüenciador de 4 bytes/nota (lo,hi,vol,dur) acabat en 0xFF, efectes:
+    seq_start, seq_overtake, seq_finish i sfx_crash amb canal de soroll.
+  - Utilitats Z80N demostrades: NEXTREG, SWAPNIB (palette offset<<4),
+    MUL D,E i BSRL DE,B (moviment en perspectiva).
+
+2026-12-29 — 04. Correccions durant la posta en marxa
+-----------------------------------------------------
+Descripció (bugs trobats provant amb zxs run/state/mem i solucionats):
+  - Descompressor RLE: els literals comptaven un byte de menys (calia
+    inc a abans de ld b,a) -> fons trencat. Corregit.
+  - Entrada: el Kempston és actiu-alt; els bits de direcció/foc s'havien
+    de testejar amb `jr nz` (joystick) i no `jr z` (teclat actiu-baix).
+    Abans el joc arrencava sol en detectar fals foc. Corregit.
+  - Inicialització de rivals/props/línies: LDIR tenia origen i destí
+    intercanviats (HL=dest, DE=origen), deixant les taules a zero.
+    Corregit (HL=taula, DE=variable).
+  - Moviment dels props: amb dy=0 a la vora de l'horitzó quedaven aturats
+    a y=96; canviat a (t+16) i mínim 1 px, amb reset escalonat.
+  - Escalat d'sprites: separat escala X (D) i escala Y (E) a emit_sprite
+    perquè les línies de carretera siguin amples i curtes (abans es feien
+    de 48 px de llarg i formaven una línia contínua).
+  - Patró de línia: reduït de 12 px a 4 px d'alt i pintat blanc (paleta 7).
+  - Carrils dels rivals: ampliats a -3/4/-3/8/0/+3/8/+3/4 de hw per
+    repartir-los millor per la carretera.
+  - Parpelleig de la fila 5: blink_row5 reescrivia title_row5 també a la
+    pantalla de meta; ara tria el missatge segons game_state (títol vs
+    meta). Corregit lògica invertida de mostrar/ocultar.
+  - Turbo: baixat de 28 MHz (0x07=3) a 7 MHz (0x07=1) perquè l'emulador
+    trigava ~8x més en temps real; amb 7 MHz el pitjor frame (~40k T)
+    encara cap folgat dins 139.776 T i els tests/la previsualització volen.
+  - Afegits booted (per waitFor) i goal_m (variable 16-bit, 1000 per
+    defecte) per fer els tests deterministes i la meta provable amb
+    setup.
+
+2026-12-29 — 05. Tests, captures i verificació
+----------------------------------------------
+Descripció:
+  Escrits 4 specs declaratius a tests/ (tots amb waitFor booted=0x5A):
+  - smoke.test.json: 40 frames sense input -> status ok, haltSynced,
+    frameBudget 0 overruns, screenChanged, game_state=0, px=128,
+    frame_ctr>=1.
+  - race.test.json: keys "5:SPACE*3,15:X*20", 80 frames -> game_state=1,
+    px 160..170, dist_m 1..500, ahead=6, speed 38..42.
+  - sprint.test.json: keys "5:SPACE*40,5:X*15", 45 frames -> speed 55..58,
+    stamina 55..65, px 155..161 (esquiva el rival del carril central).
+  - finish.test.json: setup goal_m=10 ("0A00"), keys "5:SPACE*20",
+    60 frames -> game_state=2 (meta), dist_m>=10, screenChanged.
+  Comandes executades i resultats:
+  - `zxs build --json` -> ok, 0 errors, build/main.bin 11.604 bytes.
+  - `zxs test tests --json` -> total=4 passed=4 failed=0 (readyAtFrame=21).
+  - `zxs verify --json` -> exit 0; run 300 frames, status ok,
+    haltSynced=true, overrunFrames=0, idleTStates min ~126.700.
+  - `zxs build --nex --json` -> ok, genera build/main.nex (16.896 bytes).
+  - `zxs run --machine zxnext --nex build/main.nex --frames 80 --json` ->
+    ok, haltSynced=true, 0 overruns.
+  - `zxs run --frames 60 --keys "25:SPACE*3" --wav .zxs/tour.wav --json`
+    -> WAV estèreo 16-bit 44,1 kHz; peak 284, RMS 72,4 (so AY audible).
+  - Captures: docs/screenshots/title.png (50 frames), race.png
+    (110 frames, keys "30:SPACE*3,50:X*12,60:SPACE*15") i finish.png
+    (estat injectat: cursa 35 frames, mem write dist_m=998, 12 frames més).
+    Revisades visualment: títol, cursa amb HUD/rivals/props/línies i
+    pantalla FINISH correctes.
+  - git: commits per assets/generador, joc, tests i documentació/captures.
+
+Pendent / següents passos (idees, res obligatori)
+-------------------------------------------------
+- El joc ja compleix l'objectiu i `zxs verify` passa net.
+- Possibles millores futures:
+  * Pantalla de podi / classificació final amb temps i posició.
+  * Més esquemes o animacions de caiguda (patró extra) i braços al aire.
+  * Música AY contínua de fons (ara només hi ha efectes).
+  * Rècord de distància/temps persistent en una pàgina RAM lliure.
+  * Provar `zxs preview --watch` al navegador per revisió humana.
+- Per continuar: editar src/main.asm o tools/gen_assets.py; si es toquen
+  assets cal executar `python3 tools/gen_assets.py` i `zxs verify`.
+  Les adreces de variables són al SLD (`zxs symbols --json`).
