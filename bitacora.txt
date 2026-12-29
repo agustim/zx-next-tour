@@ -20,21 +20,36 @@ Next, aprofitant al màxim les capacitats del maquinari:
 
 Estat actual: JUGABLE I VERIFICAT
 ---------------------------------
-- `zxs verify --json` retorna exit 0 (build + run 300 frames + 4 specs de test).
+- `zxs verify --json` retorna exit 0 (build + run 300 frames + 6 specs de test).
 - `zxs build --nex --json` genera build/main.nex; `zxs run --machine zxnext
-  --nex build/main.nex --frames 80` arrenca bé (haltSynced, 0 overruns).
-- Captures finals a docs/screenshots/{title,race,finish}.png (scale 3, border).
-- Controls: Z o O (esquerra), X o P (dreta), SPACE (start / esprintar),
-  també Kempston (esquerra/dreta/foc). SPACE mantingut = esprint (gasta
-  stamina); en acabar la cursa (1000 m), SPACE torna a començar.
+  --nex build/main.nex --frames 70 --keys "40:SPACE*2"` arrenca bé i arriba
+  al mapa (haltSynced, 0 overruns).
+- Captures finals a docs/screenshots/{title,map,race,curve,finish}.png
+  (scale 3, border).
+- Flux: TÍTOL (SPACE) -> MAPA D'ETAPES (Z/X triar, SPACE començar) ->
+  CURSA -> FINISH! (SPACE) -> MAPA amb la següent etapa seleccionada
+  (les etapes completades surten en cian al mapa). En acabar l'etapa 5 el
+  mapa queda amb la 5 seleccionada.
+- Controls: Z o O (esquerra), X o P (dreta), SPACE (start / esprintar /
+  confirmar), també Kempston (esquerra/dreta/foc). SPACE mantingut en cursa
+  = esprint (gasta stamina).
 - HUD (tilemap, 3 files a dalt): DIST (m), POS (1..7), TIME mm:ss;
   SPD (km/h), STM (barra de 10 cel·les verda/vermella).
+- 5 etapes (stage_sel 0..4): PLA (400 m, corba 16), COSTES (550 m, 30),
+  PIRINEUS (700 m, 44), ALPS (800 m, 48), RIVIERA (1000 m, 34); cada etapa
+  afegeix +1..+4 km/h de bonus als rivals (stage_bonus_tbl).
+- La carretera gira: un patró de corbes de 16 segments (cada 40 m) es
+  multiplica per l'amplitud de l'etapa i es suavitza 1 px/frame; el
+  desplaçament horitzontal per fila (y 96..127) s'aplica amb el scroll X
+  del Layer 2 escrit pel copper línia a línia, i els sprites (rivals,
+  props, línies) reben el mateix offset (curve_off[y-96]).
 - Mecànica: 6 rivals amb gap en metres (8.8 fix), carrils 0..4, velocitats
-  34..44; avançar-los dona ding i millora POS; xocar amb un rival (mateix
-  carril i gap ~0) dona xiulet de soroll, baixa la velocitat, gasta stamina
-  i empeny el jugador; els rivals reapareixen al davant al cap d'uns metres.
-  Arbres, senyals de km, espectadors i banderes passen als costats amb
-  perspectiva; les línies discontínues del centre també.
+  34..44 (+ bonus d'etapa); avançar-los dona ding i millora POS; xocar amb
+  un rival (mateix carril i gap ~0) dona xiulet de soroll, baixa la
+  velocitat, gasta stamina i empeny el jugador; els rivals reapareixen al
+  davant al cap d'uns metres. Arbres, senyals de km, espectadors i banderes
+  passen als costats amb perspectiva; les línies discontínues del centre
+  també.
 
 Entorn i comandes clau
 ----------------------
@@ -102,21 +117,27 @@ Arquitectura gràfica
 
 Mapa de fitxers
 ---------------
-- src/main.asm          codi complet (binari 11.604 bytes, cap < 16 KiB de banc 2)
+- src/main.asm          codi complet; la imatge principal cap < 16 KiB de banc 2
+                        i a partir de 0xC000 (banc 0) hi ha map.rle (amb ORG 0xC000)
 - tools/gen_assets.py   generador pur Python (sense PIL/numpy) d'assets i
                         previsualitzacions PNG (tools/out/)
-- assets/bg.rle         fons Layer 2 comprimit (PackBits)
+- assets/bg.rle         fons de cursa Layer 2 comprimit (PackBits per blocs de 16K)
+- assets/map.rle        mapa d'etapes Layer 2 comprimit (bancs 12..14)
+- assets/map_markers.bin coordenades (x,y) dels 5 marcadors d'etapa
+- assets/curve_shape.bin perfil quadratic de corba (32 bytes, files 96..127)
 - assets/l2_pal.bin     paleta Layer 2 (256 x 2 bytes per protocol 0x44)
 - assets/spr_pal.bin    paleta sprites (256 x 2 bytes)
 - assets/spr_pat.bin    patrons de sprites (8 x 256 bytes)
 - assets/font.bin       font 8x8 (64 glifs)
 - assets/tile_pal.bin   paleta tilemap (32 x 2 bytes)
-- assets/copper.bin     llista de copper (410 bytes)
+- assets/copper.bin     llista de copper (538 bytes): línia 0 scroll 0,
+                        sol 66..99, scroll X per línia 96..127, línia 128 scroll 0
 - assets/gap_y.bin      taula gap(0..255 m) -> Y pantalla (96+1056/(gap+24))
-- tests/*.test.json     smoke (títol), race (inici+direcció+distància),
-                        sprint (esprint+stamina+canvi carril), finish (meta
-                        curta via setup goal_m)
-- docs/screenshots/     title.png, race.png, finish.png (captures reals)
+- tests/*.test.json     smoke (títol), map (selecció d'etapa), race
+                        (inici+direcció+distància), sprint (esprint+stamina
+                        +canvi carril), stages (paràmetres d'etapa 3), finish
+                        (meta curta via setup stage_goals)
+- docs/screenshots/     title.png, map.png, race.png, curve.png, finish.png
 - bitacora.txt          aquest document
 
 Variables RAM útils (etiquetes al SLD; adreces canvien si s'edita el codi!)
@@ -128,7 +149,10 @@ dist_m (16-bit, metres; objectiu goal_m=1000 per defecte, els tests el poden
 sobreescriure amb setup), dist_acc, crash_timer, overtakes, ahead (rivals
 per davant), secs/mins, pedal_frame, opps (6 x 6 bytes: gap_lo, gap_hi,
 speed, lane, pal, x), props (12 x 4: y, type, side, pad), dash_y (6),
-spr_buf (27 x 5). Per llegir-les: `zxs symbols --json` i `zxs mem
+spr_buf (27 x 5), stage_sel (0..4), stage_done (bitmask), stage_curve,
+stage_bonus, curve_now/curve_target/curve_idx/curve_next_dist, curve_off[32],
+cu_buf (538 bytes, còpia de treball del copper), map_idx, rle_left, etc.
+Per llegir-les: `zxs symbols --json` i `zxs mem
 --state .zxs/x.zxstate read <addr>`. NO fer servir adreces fixes de la
 bitàcola: s'han de consultar al SLD.
 
@@ -274,18 +298,91 @@ Descripció:
     pantalla FINISH correctes.
   - git: commits per assets/generador, joc, tests i documentació/captures.
 
+2026-12-29 — 07. Corbes a la carretera (copper scroll X per línia)
+-------------------------------------------------------------------
+Descripció:
+  Afegit sistema de corbes en perspectiva:
+  - El generador produeix curve_shape.bin (perfil quadratic 32 files) i un
+    nou copper.bin de 538 bytes: línia 0 posa scroll X=0, línies 66..99 fan
+    el degradat del sol, línies 96..127 escriuen NextReg 0x16 (scroll X LSB)
+    amb placeholders a 0, línia 128 torna scroll X a 0. Els offsets dels
+    bytes de valor són 377/391/405/419 (stride 14) i 423+4*i (28 files).
+  - curve_update() cada frame: cada 40 m avança un segment del patró de 16
+    valors (curve_pattern, -64..64), calcula target = pattern*stage_curve>>6,
+    suavitza curve_now ±1, calcula curve_off[t] = curve_now*shape[t]>>8 amb
+    MUL D,E (byte alt = >>8), parxeja cu_buf (+377 / +423) amb -offset i puja
+    el copper via 0x62=0xC0 (mateix mode 3, no toca cpc) + 0x61=0 + 0x60.
+  - El fons de cursa (rows 96..127) i els sprites (rivals, props, línies)
+    comparteixen offset: curve_at_y(y) retorna curve_off[y-96] (0 fora de
+    96..127). Verificat visualment amb docs/screenshots/curve.png: la
+    carretera gira a l'esquerra i tots els sprites de la zona distant
+    segueixen la corba; el jugador (y=140) queda sobre la part recta.
+  - Nota de maquinari: a mode Layer 2 256x192 el renderer mostreja
+    (x + scrollX) % 256, per tant scrollX = -dx per desplaçar la carretera
+    dx píxels a la dreta. El copper s'executa sobre snapshots de línia.
+
+2026-12-29 — 08. Mapa d'etapes i 5 etapes
+-----------------------------------------
+Descripció:
+  - Segon fons Layer 2 (256x192, mapa estilitzat de França amb mar, terra,
+    relleu, ruta groga, 5 marcadors vermells) generat per gen_assets.py,
+    comprimit a map.rle (3.309 bytes) i descomprimit al boot als bancs
+    12,13,14 (pàgines 0x18..0x1D). Com que map.rle viu a 0xC000 (banc 0) i la
+    descompressió remapeja slots 6/7, primer es copia a 0x6A00 (zona lliure
+    de banc 5) amb LDIR i després es descomprimeix.
+  - decompress_l2 (abans decompress_bg) parametritzat amb pàgina inicial;
+    PackBits ara es comprimeix per blocs independents de 16384 bytes i el
+    descodificador usa rle_left (16-bit) amb bucles calents sense
+    comprovació de wrap a cada byte (més ràpid; init complet ~25 frames).
+  - Estat nou game_state=3 (mapa). Flux: títol SPACE -> enter_map; mapa
+    Z/X (flancs in_left_edge/in_right_edge) mou stage_sel 0..4; SPACE ->
+    start_race. En acabar, finish_enter marca stage_done (bit_tbl) i
+    afegeix curve_zero(); SPACE a FINISH avança stage_sel si <4 i torna al
+    mapa. Números del mapa: cian=feta, groc=seleccionada, blanc=pending;
+    cursor = sprite bandera (patró 7) sobre el marcador seleccionat.
+  - Text del mapa per tilemap amb clip complet (set_clip_full Y2=223):
+    "MAPA D'ETAPES", "ETAPA n: NOM  DDDDM", "Z/X TRIAR SPACE COMENCAR".
+    Afegit glif de l'apostrof a la font. Marcadors alineats a cel·les 8x8
+    per centrar-hi els números.
+  - 5 etapes a stage_goals/stage_curves/stage_bonus_tbl/stage_names:
+    PLA 400m/16, COSTES 550m/30, PIRINEUS 700m/44, ALPS 800m/48,
+    RIVIERA 1000m/34; bonus rivals 0..4 afegit a l'inici i en cada respawn.
+  - start_race carrega etapa (goal_m, stage_curve, stage_bonus), posa banc
+    Layer 2=9, clip top, reinicia corba i, si cal, neteja copper. El test
+    finish sobreescriu stage_goals amb setup (10 m).
+  - Captura docs/screenshots/map.png amb etapa 3 seleccionada.
+
+2026-12-29 — 09. Tests, captures i verificació (corbes + mapa)
+---------------------------------------------------------------
+Descripció:
+  - Specs actualitzades/noves: smoke, map, race, sprint, stages, finish (6).
+    Totes amb waitFor booted=0x5A (readyAtFrame=25).
+  - `zxs test tests --json` -> total=6 passed=6 failed=0.
+  - `zxs build --json` -> ok; build/main.bin 19693 bytes (0x8000..0xC000
+    còpia principal + map.rle a 0xC000, sense solapar).
+  - `zxs build --nex --json` ok i `zxs run --machine zxnext --nex
+    build/main.nex --frames 70 --keys "40:SPACE*2"` arriba al mapa.
+  - `zxs verify --json` -> exit 0, 300 frames, haltSynced=true,
+    overrunFrames=0.
+  - Captures regenerades: map.png, race.png, curve.png, finish.png
+    (finish_row5 ara "PRESS SPACE FOR MAP"). Revisió visual de totes.
+  - Commits git: feat(curves+map), test, docs.
+
 Pendent / següents passos (idees, res obligatori)
 -------------------------------------------------
-- El joc ja compleix l'objectiu i `zxs verify` passa net.
+- El joc ja compleix l'objectiu, inclou corbes i mapa de 5 etapes, i
+  `zxs verify` passa net.
 - Possibles millores futures:
+  * Fons/terrenys distints per etapa (ara comparteixen paisatge; canvien
+    distància, amplitud de corba i bonus de rivals).
   * Pantalla de podi / classificació final amb temps i posició.
   * Més esquemes o animacions de caiguda (patró extra) i braços al aire.
   * Música AY contínua de fons (ara només hi ha efectes).
   * Rècord de distància/temps persistent en una pàgina RAM lliure.
-  * Provar `zxs preview --watch` al navegador per revisió humana.
 - Per continuar: editar src/main.asm o tools/gen_assets.py; si es toquen
   assets cal executar `python3 tools/gen_assets.py` i `zxs verify`.
-  Les adreces de variables són al SLD (`zxs symbols --json`).
+  Les adreces de variables són al SLD (`zxs symbols --json`); si s'edita
+  codi canvien (ara dist_m és 0xb1bc, stage_sel 0xb185, curve_off 0xb18e).
 
 2026-12-29 — 06. Servidor de previsualització engegat per provar el joc
 ----------------------------------------------------------------------
