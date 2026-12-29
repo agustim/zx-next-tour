@@ -286,3 +286,12 @@ Pendent / següents passos (idees, res obligatori)
 - Per continuar: editar src/main.asm o tools/gen_assets.py; si es toquen
   assets cal executar `python3 tools/gen_assets.py` i `zxs verify`.
   Les adreces de variables són al SLD (`zxs symbols --json`).
+
+2026-12-29 — 06. Servidor de previsualització engegat per provar el joc
+----------------------------------------------------------------------
+Descripció:
+  Engegat `zxs preview --watch --port 5173` com a servei supervisat
+  (tour-preview, PID 280082). Disponible a http://127.0.0.1:5173 .
+  El jugador arrenca al títol; prémer SPACE per començar, Z/X (o O/P)
+  per dirigir i SPACE mantingut per esprintar. Amb --watch, qualsevol canvi
+  a src/main.asm o assets es recompila i recarrega sol.
