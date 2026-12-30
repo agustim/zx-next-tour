@@ -38,3 +38,12 @@ not modeled, audio effects align to instruction/video-dot boundaries, DMA
 CE/WAIT stalls omitted, preview audio beeper-only, and no NextZXOS ROM is
 bundled (direct boot only). `zxs verify` exits `0` only when build, run and
 every spec under `tests/` pass; any non-zero exit means "not done yet".
+
+## Bitacora
+
+`bitacora.txt` is the project's engineering log and is mandatory: after every
+change to `src/`, `assets/`, `tools/`, `tests/`, docs or build behaviour, add
+a new dated entry to `bitacora.txt` in the existing format
+(`YYYY-MM-DD — NN. Title`, description, and the verification commands with
+their results). Do not delete or rewrite earlier entries. Keep the entry
+count and links in `README.md` consistent with `bitacora.txt`.
