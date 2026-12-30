@@ -158,7 +158,7 @@ El build **no** necessita executar el generador: els assets ja són al repo.
 ### Historial d'enginyeria
 
 El fitxer [`bitacora.txt`](bitacora.txt) conté el registre cronològic complet
-de cada pas (17 entrades): decisions de maquinari, bugs trobats, càlculs de
+de cada pas (18 entrades): decisions de maquinari, bugs trobats, càlculs de
 temps de frame, comandes de verificació i resultats. És la referència per
 continuar el projecte.
 
@@ -166,12 +166,15 @@ continuar el projecte.
 
 Requisits:
 
-- El toolkit [`zx-vibes`](../zx-vibes) amb l'ordre `zxs` al `PATH` (en aquesta
-  màquina: `/home/agusti/Projects/personal/zx-vibes`, `zxs` ja apunta al repo).
+- Aquest projecte: [`zx-next-tour`](https://github.com/agustim/zx-next-tour)
+  (`git clone https://github.com/agustim/zx-next-tour.git`).
+- El toolkit [`zx-vibes`](https://github.com/agustim/zx-vibes) amb l'ordre
+  `zxs` al `PATH` (cal clonar-lo i seguir les instruccions del seu README per
+  instal·lar-lo o enllaçar-lo).
 - Python 3 només si vols regenerar assets o preparar el NEX per a maquinari
   de 1 MB.
 
-Des del directori `tour/`:
+Des de l'arrel del repositori:
 
 ```bash
 # Compilar el binari
@@ -304,7 +307,7 @@ eixir i tornar al sistema, prem el botó de **reset** del Next/N-Go.
 ## Estructura del projecte
 
 ```text
-tour/
+zx-next-tour/
 ├── src/main.asm          Entrada, init, ISR IM 2 i bucle principal
 ├── src/rle.asm           Descompressor Layer 2 PackBits
 ├── src/input.asm         Teclat, Kempston i animació de pedaleig

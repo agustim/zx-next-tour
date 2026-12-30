@@ -607,3 +607,14 @@ Descripció:
     0 overruns); `zxs build --nex --json` OK; `python3 tools/nex_hardware.py`
     (tour.nex 33.280 B, 768 KB, banks [0,2]); captura del podi revisada a
     ull (TU 1r amb mallot groc, LEBLANC 2n, MOREAU 3r sobre els blocs).
+
+2026-12-30 — 18. README sense paths absoluts i amb URLs dels repositoris
+---------------------------------------------------------------------------
+Descripció:
+  - Substituït el path local de zx-vibes i la referència relativa
+    `../zx-vibes` per enllaços a https://github.com/agustim/zx-vibes i
+    https://github.com/agustim/zx-next-tour, amb instrucció de clonat.
+  - Canviat "Des del directori tour/" per "Des de l'arrel del repositori" i
+    l'arrel del diagrama d'estructura a `zx-next-tour/` perquè el README
+    funcioni en qualsevol clon.
+  - Verificat amb `grep`: cap `/home`, `../` ni `tour/` local a README.md.
