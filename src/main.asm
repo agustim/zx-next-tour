@@ -129,12 +129,23 @@ tilepal_loop:
         nextreg 0x56, 0
         nextreg 0x57, 1
 
-        ; ---- upload sprite patterns (8 slots x 256 bytes) ----
+        ; ---- decompress ranking background into banks 15,16,17 ----
+        ld hl, rank_rle_data
+        ld de, 0x6A00
+        ld bc, rank_rle_len
+        ldir
+        ld hl, 0x6A00
+        ld a, 0x1E               ; starting page (bank 15)
+        call decompress_l2
+        nextreg 0x56, 0
+        nextreg 0x57, 1
+
+        ; ---- upload sprite patterns (11 slots x 256 bytes) ----
         ld bc, 0x303B
         xor a
         out (c), a               ; select sprite 0 / pattern slot 0
         ld hl, spr_pat_data
-        ld bc, 2048
+        ld bc, spr_pat_len
 sprpat_loop:
         ld a, (hl)
         out (0x5B), a
@@ -163,7 +174,7 @@ sprpat_loop:
         nextreg 0x62, a          ; mode 0 stop
         nextreg 0x61, a          ; copper address low = 0
         ld hl, copper_data
-        ld bc, copper_len
+        ld bc, COPPER_LEN
 copper_loop:
         ld a, (hl)
         nextreg 0x60, a
@@ -172,10 +183,6 @@ copper_loop:
         ld a, b
         or c
         jr nz, copper_loop
-        ld hl, copper_data       ; working copy patched every frame
-        ld de, cu_buf
-        ld bc, copper_len
-        ldir
         ld a, 0xC0               ; mode 3: start + reset each frame
         nextreg 0x62, a
 
@@ -233,7 +240,9 @@ main_loop:
         jr z, do_race
         cp 2
         jr z, do_finish
-        call map_update
+        cp 3
+        jr z, do_map
+        call ranking_update
         jr main_loop
 do_title:
         call title_update
@@ -243,6 +252,9 @@ do_race:
         jr main_loop
 do_finish:
         call finish_update
+        jr main_loop
+do_map:
+        call map_update
         jr main_loop
 
 ; ----------------------------------------------------------------------------
@@ -416,6 +428,23 @@ in_le_done:
 in_re_done:
         ld a, b
         ld (prev_right), a
+        ; M key (row7 bit2, active low) -> ranking toggle edge
+        xor a
+        ld (in_rank_edge), a
+        bit 2, d
+        jr nz, in_rank_up
+        ld a, (prev_rank)
+        or a
+        jr nz, in_rank_up
+        ld a, 1
+        ld (in_rank_edge), a
+in_rank_up:
+        xor a
+        bit 2, d
+        jr nz, in_rank_prev0
+        inc a
+in_rank_prev0:
+        ld (prev_rank), a
         ; edge = in_fire & !fire_prev
         ld a, (in_fire)
         ld b, a
@@ -506,6 +535,7 @@ w2_done:
         ld (hl), a
         inc hl
         ld (hl), e
+        inc hl                   ; advance past the second cell
         ret
 
 ; w4: BC=0..9999, HL=addr, E=attr
@@ -646,66 +676,140 @@ cco_store:
         djnz cco_loop
         ret
 
-; Patch the 32 scroll-X value bytes in cu_buf with -curve_off[t]
-copper_patch_scroll:
-        ld hl, cu_buf + 377
-        ld de, curve_off
-        ld b, 4
-cps_loop1:
-        ld a, (de)
-        neg
-        ld (hl), a
-        inc de
-        push de
-        ld de, 14
+; Update only the 104 dynamic scroll bytes (X and Y) directly in copper
+; memory, in ascending address order. Each entry: kind (0=X curve_off,
+; 1=Y vert_off), source index, copper offset (LE word). The high address
+; byte (0x62) is only rewritten when it changes; 0x60/0x61 form the upload
+; address and do not affect the running copper program counter.
+update_copper_dynamic:
+        ld iy, copper_dyn
+        ld b, 104
+        ld c, 0xFF               ; last address high bits
+ucd_loop:
+        ld a, (iy+0)
+        or a
+        jr nz, ucd_y
+        ld a, (iy+1)
+        ld e, a
+        ld d, 0
+        ld hl, curve_off
         add hl, de
-        pop de
-        djnz cps_loop1
-        ld hl, cu_buf + 423
-        ld b, 28
-cps_loop2:
-        ld a, (de)
-        neg
-        ld (hl), a
-        inc de
-        inc hl
-        inc hl
-        inc hl
-        inc hl
-        djnz cps_loop2
-        ret
-
-; Upload cu_buf to copper memory at address 0 (keeps mode 3 running; cpc is
-; untouched because the mode does not change).
-copper_upload:
-        ld a, 0xC0               ; mode 3, addr high bits = 0
-        nextreg 0x62, a
-        xor a
-        nextreg 0x61, a          ; addr low = 0
-        ld hl, cu_buf
-        ld bc, copper_len
-cu_up_loop:
         ld a, (hl)
+        neg
+        jr ucd_val_ready
+ucd_y:
+        ld a, (iy+1)
+        ld e, a
+        ld d, 0
+        ld hl, vert_off
+        add hl, de
+        ld a, (hl)
+        or a
+        jp m, ucd_y_neg
+        jr ucd_val_ready
+ucd_y_neg:
+        add a, 192
+ucd_val_ready:
+        ld e, a
+        ld a, (iy+3)
+        and 7
+        cp c
+        jr z, ucd_no_high
+        ld c, a
+        or 0xC0
+        nextreg 0x62, a          ; mode 3 + high bits (same mode -> no cpc reset)
+ucd_no_high:
+        ld a, (iy+2)
+        nextreg 0x61, a
+        ld a, e
         nextreg 0x60, a
-        inc hl
-        dec bc
-        ld a, b
-        or c
-        jr nz, cu_up_loop
+        ld de, 4
+        add iy, de
+        djnz ucd_loop
         ret
 
-; Straight road: zero curve, patch and upload copper
+; Straight road: zero curve and elevation, patch and upload copper
 curve_zero:
         xor a
         ld (curve_now), a
         ld (curve_target), a
+        ld (elev_now), a
+        ld (elev_target), a
         call curve_compute_offsets
-        call copper_patch_scroll
-        call copper_upload
+        call compute_vert_offsets
+        call update_copper_dynamic
         ret
 
-; Advance curve segment every 40 m, ease curve_now toward target, then
-; recompute offsets and push copper list.
+; HL = signed pattern table, A = index, B = amplitude -> A = (v*amp)>>6
+pattern_scaled:
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld a, (hl)
+        or a
+        ret z
+        jp m, ps_neg
+        ld d, a
+        ld e, b
+        mul d, e
+        ld b, 6
+        bsrl de, b
+        ld a, e
+        ret
+ps_neg:
+        neg
+        ld d, a
+        ld e, b
+        mul d, e
+        ld b, 6
+        bsrl de, b
+        ld a, e
+        neg
+        ret
+
+; vert_off[i] = (elev_now * profile[i]) >> 8, i = 0..71 (even rows 48..190)
+; Positive elevation uses the hill profile (crest can rise above the
+; horizon), negative uses the valley profile (road dips, never samples sky).
+compute_vert_offsets:
+        ld a, (elev_now)
+        or a
+        jp m, cvo_valley
+        ld iy, elev_hill_data
+        jr cvo_begin
+cvo_valley:
+        ld iy, elev_valley_data
+cvo_begin:
+        ld ix, vert_off
+        ld b, 72
+cvo_loop:
+        ld a, (elev_now)
+        or a
+        jr z, cvo_zero
+        jp m, cvo_neg
+        ld d, a
+        ld e, (iy+0)
+        mul d, e
+        ld a, d
+        jr cvo_store
+cvo_neg:
+        neg
+        ld d, a
+        ld e, (iy+0)
+        mul d, e
+        ld a, d
+        neg
+        jr cvo_store
+cvo_zero:
+        xor a
+cvo_store:
+        ld (ix+0), a
+        inc iy
+        inc ix
+        djnz cvo_loop
+        ret
+
+; Advance curve/elevation segments every 40 m, ease curve_now and elev_now
+; toward their targets, recompute offsets and push the copper list.
 curve_update:
         ld hl, (dist_m)
         ld de, (curve_next_dist)
@@ -716,61 +820,66 @@ curve_update:
         ld de, 40
         add hl, de
         ld (curve_next_dist), hl
+        ; curve target
         ld a, (curve_idx)
         inc a
         and 15
         ld (curve_idx), a
+        ld c, a
+        ld a, (stage_curve)
+        ld b, a
+        ld a, c
         ld hl, curve_pattern
-        ld e, a
-        ld d, 0
-        add hl, de
-        ld a, (hl)               ; signed pattern -64..64
-        or a
-        jr z, cu_targ_zero
-        jp m, cu_pat_neg
-        ld d, a
-        ld a, (stage_curve)
-        ld e, a
-        mul d, e
-        ld b, 6
-        bsrl de, b
-        ld a, e
-        jr cu_set_targ
-cu_pat_neg:
-        neg
-        ld d, a
-        ld a, (stage_curve)
-        ld e, a
-        mul d, e
-        ld b, 6
-        bsrl de, b
-        ld a, e
-        neg
-        jr cu_set_targ
-cu_targ_zero:
-        xor a
-cu_set_targ:
+        call pattern_scaled
         ld (curve_target), a
+        ; elevation target
+        ld a, (elev_idx)
+        inc a
+        and 15
+        ld (elev_idx), a
+        ld c, a
+        ld a, (stage_hills)
+        ld b, a
+        ld a, c
+        ld hl, elev_pattern
+        call pattern_scaled
+        ld (elev_target), a
 cu_no_seg:
-        ; ease curve_now toward curve_target by 1 px/frame (signed diff)
+        ; ease curve_now toward curve_target (1 px/frame, signed diff)
         ld a, (curve_now)
         ld c, a
         ld a, (curve_target)
         sub c
-        jr z, cu_do_offsets
-        jp m, cu_targ_less
+        jr z, cu_ease_elev
+        jp m, cu_curve_less
         ld a, c
         inc a
         ld (curve_now), a
-        jr cu_do_offsets
-cu_targ_less:
+        jr cu_ease_elev
+cu_curve_less:
         ld a, c
         dec a
         ld (curve_now), a
+cu_ease_elev:
+        ; ease elev_now toward elev_target
+        ld a, (elev_now)
+        ld c, a
+        ld a, (elev_target)
+        sub c
+        jr z, cu_do_offsets
+        jp m, cu_elev_less
+        ld a, c
+        inc a
+        ld (elev_now), a
+        jr cu_do_offsets
+cu_elev_less:
+        ld a, c
+        dec a
+        ld (elev_now), a
 cu_do_offsets:
         call curve_compute_offsets
-        call copper_patch_scroll
-        call copper_upload
+        call compute_vert_offsets
+        call update_copper_dynamic
         ret
 
 ; ----------------------------------------------------------------------------
@@ -787,10 +896,30 @@ enter_map:
         nextreg 0x71, a
         call curve_zero          ; straight map (no scroll split)
         call set_clip_full
-        call map_redraw
+        call clear_full_hud
+        ld a, 1
+        ld (pending_draw), a
         ret
 
 map_update:
+        ld a, (pending_draw)
+        or a
+        jr z, map_proc
+        xor a
+        ld (pending_draw), a
+        call map_redraw
+        call map_sprites
+        call upload_sprites
+        ret
+map_proc:
+        ld a, (in_rank_edge)
+        or a
+        jr z, map_no_rank
+        xor a
+        ld (rank_after_finish), a
+        call enter_ranking
+        ret
+map_no_rank:
         ld a, (in_left_edge)
         or a
         jr z, map_no_left
@@ -818,7 +947,7 @@ map_no_right:
         ret
 map_draw:
         call map_sprites
-        call upload_sprites_27
+        call upload_sprites
         ret
 
 map_redraw:
@@ -977,6 +1106,378 @@ map_sprites:
         ret
 
 ; ----------------------------------------------------------------------------
+; Ranking / general classification screen (game_state = 4)
+; ----------------------------------------------------------------------------
+clear_full_hud:
+        ld hl, ROW4
+        ld b, 24
+cfh_loop:
+        ld de, blank_row
+        ld c, 0
+        call put_str
+        ld de, 16
+        add hl, de
+        djnz cfh_loop
+        ret
+
+enter_ranking:
+        ld a, 4
+        ld (game_state), a
+        ld a, 15                 ; ranking background banks 15,16,17
+        nextreg 0x12, a
+        xor a
+        nextreg 0x16, a
+        nextreg 0x17, a
+        nextreg 0x71, a
+        call curve_zero
+        call set_clip_full
+        call clear_full_hud
+        call clear_spr_buf
+        call upload_sprites
+        ld a, 2
+        ld (pending_draw), a
+        ret
+
+ranking_update:
+        ld a, (pending_draw)
+        or a
+        jr z, rank_input
+        xor a
+        ld (pending_draw), a
+        call ranking_redraw
+        ret
+rank_input:
+        ld a, (in_fire_edge)
+        or a
+        jr nz, rank_exit
+        ld a, (in_rank_edge)
+        or a
+        ret z
+rank_exit:
+        ld a, (rank_after_finish)
+        or a
+        jr z, rank_no_adv
+        xor a
+        ld (rank_after_finish), a
+        ld a, (stage_sel)
+        cp 4
+        jr nc, rank_no_adv
+        inc a
+        ld (stage_sel), a
+rank_no_adv:
+        call enter_map
+        ret
+
+ranking_redraw:
+        ld hl, ROW4
+        ld de, rank_title
+        ld c, 2
+        call put_str
+        ld hl, ROW4 + 160        ; rel row 2
+        ld de, rank_header
+        ld c, 8
+        call put_str
+        ld hl, ROW4 + 240        ; rel row 3
+        ld de, rank_line
+        ld c, 12
+        call put_str
+        call compute_ranks
+        call ranking_rows
+        ld hl, ROW4 + 960        ; rel row 12
+        ld de, rank_note
+        ld c, 0
+        call put_str
+        ld hl, ROW4 + 1120       ; rel row 14
+        ld de, rank_prompt
+        ld c, 2
+        call put_str
+        ret
+
+ranking_rows:
+        ld a, 1
+        ld (rank_pos), a
+rr_pos_loop:
+        xor a
+        ld (rank_r2), a
+rr_find_loop:
+        ld a, (rank_r2)
+        ld e, a
+        ld d, 0
+        ld hl, rank_of
+        add hl, de
+        ld a, (hl)
+        ld b, a
+        ld a, (rank_pos)
+        cp b
+        jr z, rr_found
+        ld a, (rank_r2)
+        inc a
+        ld (rank_r2), a
+        cp 7
+        jr nz, rr_find_loop
+        jr rr_pos_next
+rr_found:
+        ; row base = ROW4 + (pos+3)*80
+        ld a, (rank_pos)
+        add a, 3
+        ld d, a
+        ld e, 80
+        mul d, e
+        ld hl, ROW4
+        add hl, de
+        push hl
+        ld de, 2
+        add hl, de
+        ld a, (rank_pos)
+        ld e, 2
+        call w1
+        pop hl
+        push hl
+        ld de, 8
+        add hl, de
+        ld a, (rank_r2)
+        ld d, a
+        ld e, 11
+        mul d, e
+        ld ix, rider_names
+        add ix, de
+        push ix
+        pop de
+        ld c, 0
+        call put_str
+        pop hl
+        ld de, 40
+        add hl, de
+        push hl
+        ld a, (rank_r2)
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, gc_secs
+        add hl, de
+        ld c, (hl)
+        inc hl
+        ld b, (hl)
+        pop hl
+        ld e, 0
+        call write_time_mmss
+rr_pos_next:
+        ld a, (rank_pos)
+        inc a
+        ld (rank_pos), a
+        cp 8
+        jr nz, rr_pos_loop
+        ret
+
+; Compute rank_of[r] = 1 + riders with a lower cumulative time (ties: lower
+; rider index first).
+compute_ranks:
+        xor a
+        ld (rank_r), a
+cr_r_loop:
+        xor a
+        ld (rank_cnt), a
+        xor a
+        ld (rank_k), a
+cr_k_loop:
+        ld a, (rank_k)
+        ld b, a
+        ld a, (rank_r)
+        cp b
+        jr z, cr_k_next
+        ld a, (rank_r)
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, gc_secs
+        add hl, de
+        ld a, (hl)
+        ld (time_r), a
+        inc hl
+        ld a, (hl)
+        ld (time_r+1), a
+        ld a, (rank_k)
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, gc_secs
+        add hl, de
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        ld hl, (time_r)
+        or a
+        sbc hl, de
+        jr c, cr_k_next
+        jr nz, cr_k_ahead
+        ld a, (rank_k)
+        ld b, a
+        ld a, (rank_r)
+        cp b
+        jr c, cr_k_next
+cr_k_ahead:
+        ld a, (rank_cnt)
+        inc a
+        ld (rank_cnt), a
+cr_k_next:
+        ld a, (rank_k)
+        inc a
+        ld (rank_k), a
+        cp 7
+        jr nz, cr_k_loop
+        ld a, (rank_cnt)
+        inc a
+        ld c, a
+        ld a, (rank_r)
+        ld e, a
+        ld d, 0
+        ld hl, rank_of
+        add hl, de
+        ld (hl), c
+        ld a, (rank_r)
+        inc a
+        ld (rank_r), a
+        cp 7
+        jr nz, cr_r_loop
+        ret
+
+; Write mm:ss for BC total seconds at map cell HL with attr E
+write_time_mmss:
+        ld d, 0
+wt_div:
+        ld a, b
+        or a
+        jr nz, wt_sub
+        ld a, c
+        cp 60
+        jr c, wt_div_done
+wt_sub:
+        ld a, c
+        sub 60
+        ld c, a
+        ld a, b
+        sbc a, 0
+        ld b, a
+        inc d
+        jr wt_div
+wt_div_done:
+        ld a, c
+        ld (tm_secs), a
+        ld a, d
+        call w2
+        ld (hl), 0x3A            ; ':'
+        inc hl
+        ld (hl), e
+        inc hl
+        ld a, (tm_secs)
+        call w2
+        ret
+
+; Accumulate the stage times into gc_secs[0..6] (0=player, 1..6=rivals).
+; Rival stage time derives from their gap at the moment the player finishes:
+; ahead by gap_hi metres -> gap_hi/6 seconds faster, behind -> slower.
+gc_update:
+        ld a, (mins)
+        ld d, a
+        ld e, 60
+        mul d, e
+        ld a, (secs)
+        ld l, a
+        ld h, 0
+        add hl, de               ; HL = player stage seconds
+        ld a, h
+        or l
+        jr nz, gu_player_nonzero
+        ld hl, 1                 ; minimum 1 second
+gu_player_nonzero:
+        ld (stage_secs_w), hl
+        ld de, (gc_secs)
+        add hl, de
+        ld (gc_secs), hl
+        xor a
+        ld (gc_i), a
+gu_loop:
+        ld a, (gc_i)
+        ld d, a
+        ld e, 6
+        mul d, e
+        ld hl, opps
+        add hl, de
+        inc hl
+        ld a, (hl)               ; signed gap_hi of rival i
+        or a
+        jp m, gu_neg
+        ld c, a
+        ld b, 0
+gu_p_div:
+        ld a, c
+        cp 6
+        jr c, gu_p_done
+        sub 6
+        ld c, a
+        inc b
+        jr gu_p_div
+gu_p_done:
+        ld hl, (stage_secs_w)
+        ld d, 0
+        ld e, b
+        or a
+        sbc hl, de
+        jr gu_time_ready
+gu_neg:
+        neg
+        ld c, a
+        ld b, 0
+gu_n_div:
+        ld a, c
+        cp 6
+        jr c, gu_n_done
+        sub 6
+        ld c, a
+        inc b
+        jr gu_n_div
+gu_n_done:
+        ld hl, (stage_secs_w)
+        ld d, 0
+        ld e, b
+        add hl, de
+gu_time_ready:
+        ld a, h
+        and 0x80
+        jr nz, gu_do_clamp       ; negative -> clamp
+        ld a, h
+        or a
+        jr nz, gu_no_clamp
+        ld a, l
+        cp 5
+        jr nc, gu_no_clamp
+gu_do_clamp:
+        ld hl, 5
+gu_no_clamp:
+        push hl
+        ld a, (gc_i)
+        inc a
+        add a, a
+        ld e, a
+        ld d, 0
+        ld hl, gc_secs
+        add hl, de
+        pop de
+        ld a, (hl)
+        add a, e
+        ld (hl), a
+        inc hl
+        ld a, (hl)
+        adc a, d
+        ld (hl), a
+        ld a, (gc_i)
+        inc a
+        ld (gc_i), a
+        cp 6
+        jp nz, gu_loop
+        ret
+
+; ----------------------------------------------------------------------------
 ; Title / finish scene
 ; ----------------------------------------------------------------------------
 show_title:
@@ -1002,7 +1503,7 @@ title_update:
         ret
 title_go:
         call scene_sprites
-        call upload_sprites_27
+        call upload_sprites
         call blink_row5
         ret
 
@@ -1100,6 +1601,8 @@ finish_enter:
         ld a, (stage_done)
         or b
         ld (stage_done), a
+        ; accumulate stage times in the general classification
+        call gc_update
         ; straighten the road for the finish screen
         call curve_zero
         ld hl, ROW4
@@ -1122,18 +1625,14 @@ finish_update:
         ld a, (in_fire_edge)
         or a
         jr z, finish_go
-        ; advance to next stage in the tour (if any) and open the map
-        ld a, (stage_sel)
-        cp 4
-        jr nc, fin_map
-        inc a
-        ld (stage_sel), a
-fin_map:
-        call enter_map
+        ; show the general classification after the stage
+        ld a, 1
+        ld (rank_after_finish), a
+        call enter_ranking
         ret
 finish_go:
         call scene_sprites
-        call upload_sprites_27
+        call upload_sprites
         call blink_row5
         ret
 
@@ -1172,7 +1671,11 @@ start_race:
         add hl, de
         ld a, (hl)
         ld (stage_bonus), a
-        ; reset curve state (start with a straight 40 m)
+        ld hl, stage_hills_tbl
+        add hl, de
+        ld a, (hl)
+        ld (stage_hills), a
+        ; reset curve/elevation state (straight for the first 40 m)
         xor a
         ld (curve_now), a
         ld (curve_target), a
@@ -1182,6 +1685,13 @@ start_race:
         add a, b
         and 15
         ld (curve_idx), a
+        ld a, (stage_sel)
+        ld b, a
+        add a, a
+        add a, a
+        add a, b
+        and 15
+        ld (elev_idx), a
         ld hl, 40
         ld (curve_next_dist), hl
         call curve_zero
@@ -1379,7 +1889,7 @@ not_finished:
         ld e, 1                  ; 2x
         ld d, e
         call emit_sprite
-        call upload_sprites_27
+        call upload_sprites
         call hud_update
         ret
 
@@ -1653,11 +2163,12 @@ opp_no_coll:
         ret
 
 ; ----------------------------------------------------------------------------
-; Roadside props (12 x 4-byte struct: y, type, side, pad)
+; Roadside props (28 x 4-byte struct: y, type, side, palette offset)
+;   0..7 trees, 8..11 signs/flags, 12..27 animated crowd
 ; ----------------------------------------------------------------------------
 update_props:
         ld iy, props
-        ld a, 12
+        ld a, 28
         ld (prop_cnt), a
         xor a
         ld (prop_idx), a
@@ -1779,9 +2290,31 @@ prop_x_clamped:
         ld h, b
         ld a, (iy+0)
         ld l, a
-        xor a
-        ld b, a                  ; palette offset 0
-        ld c, (iy+1)             ; pattern type
+        ; pattern slot: crowd (type>=8) cycles 8,9,10 while cheering
+        ld a, (iy+1)
+        cp 8
+        jr c, prop_pat_ready
+        ld a, (frame_ctr)
+        srl a
+        srl a
+        ld c, a
+        ld a, (prop_idx)
+        add a, c
+        and 7
+        push de
+        ld e, a
+        ld d, 0
+        ld hl, crowd_cycle
+        add hl, de
+        ld a, (hl)
+        pop de
+        add a, 8
+        ld c, a
+        jr prop_emit
+prop_pat_ready:
+        ld c, a                  ; pattern type
+prop_emit:
+        ld b, (iy+3)             ; palette offset (crowd colours; 0 for props)
         ld d, e                  ; same scale X/Y
         call emit_sprite
         ld de, 4
@@ -1894,7 +2427,7 @@ dash_s_done:
 
 ; ----------------------------------------------------------------------------
 ; Sprite helpers
-; spr_buf: 27 sprites x 5 attribute bytes, streamed through port 0x57
+; spr_buf: 48 sprites x 5 attribute bytes, streamed through port 0x57
 ; emit_sprite inputs: B=palette offset (0..15), C=pattern slot,
 ;                     E=scale code (0=1x,1=2x,2=4x,3=8x),
 ;                     H=x screen top-left (0..255), L=y screen top-left
@@ -1902,7 +2435,7 @@ dash_s_done:
 clear_spr_buf:
         ld hl, spr_buf
         ld de, spr_buf+1
-        ld bc, 134
+        ld bc, 239
         ld (hl), 0
         ldir
         ld hl, spr_buf
@@ -1957,12 +2490,12 @@ emit_sprite:
         ld (spr_ptr), ix
         ret
 
-upload_sprites_27:
+upload_sprites:
         ld bc, 0x303B
         xor a
         out (c), a               ; select sprite 0, reset stream
         ld hl, spr_buf
-        ld b, 135
+        ld b, 240
 up_sprites:
         ld a, (hl)
         out (0x57), a
@@ -2164,6 +2697,7 @@ sfx_end:
 ; ----------------------------------------------------------------------------
 ; Data
 ; ----------------------------------------------------------------------------
+COPPER_LEN EQU 764
 ROW4      EQU 0x6148
 ROW5      EQU 0x6198
 ROW6      EQU 0x61E8
@@ -2181,10 +2715,10 @@ blank_row:     db "                                ", 0
 race_row4:     db "DIST 0000M POS 7/7 TIME 00:00   ", 0
 race_row5:     db "SPD 00KMH STM ----------        ", 0
 finish_row4:   db "          FINISH!               ", 0
-finish_row5:   db "      PRESS SPACE FOR MAP       ", 0
+finish_row5:   db "    PRESS SPACE FOR RANKING    ", 0
 finish_row6:   db "  Z/X STEER   SPACE SPRINT      ", 0
 map_row4:      db "         MAPA D'ETAPES          ", 0
-map_row6:      db " Z/X TRIAR   SPACE COMENCAR     ", 0
+map_row6:      db " Z/X TRIAR  SPACE    M RANKING  ", 0
 map_etapa:     db "ETAPA ", 0
 map_colon:     db ": ", 0
 map_m:         db "M", 0
@@ -2200,6 +2734,27 @@ stage_goals:    dw 400, 550, 700, 800, 1000
 stage_curves:   db 16, 30, 44, 48, 34
 stage_bonus_tbl: db 0, 1, 2, 3, 4
 bit_tbl:        db 1, 2, 4, 8, 16
+
+; Ranking screen text
+rank_title:     db "     CLASSIFICACIO GENERAL      ", 0
+rank_header:    db "POS CORREDOR        TEMPS       ", 0
+rank_line:      db "--------------------------------", 0
+rank_note:      db "  TEMPS ACUMULAT DE LES ETAPES  ", 0
+rank_prompt:    db "      SPACE TORNAR AL MAPA      ", 0
+
+rider_names:
+        db "TU        ", 0
+        db "LEBLANC   ", 0
+        db "MOREAU    ", 0
+        db "DURAND    ", 0
+        db "LEROY     ", 0
+        db "SIMON     ", 0
+        db "BERNARD   ", 0
+
+stage_hills_tbl: db 16, 26, 40, 44, 30
+; signed elevation targets every 40 m, in units of 1/64 of stage_hills
+elev_pattern:   db 0, 30, 52, 34, 0, -34, -54, -36, 0, 26, 56, 40, -22, -46, -26, 0
+
 ; signed curve targets every 40 m, in units of 1/64 of stage amplitude
 curve_pattern:  db 0, 36, 52, 30, 0, -40, -56, -34, 0, 50, 64, 38, -30, -52, -24, 0
 
@@ -2213,24 +2768,44 @@ init_opps_data:
         db 0x60, 3, 42, 1, 7, 0
 
 init_props_data:
-        ; y, type, side, pad
+        ; y, type, side, palette offset
+        ; 8 trees
         db 98, 2, 0, 0
-        db 106, 3, 1, 0
-        db 114, 2, 0, 0
-        db 122, 3, 1, 0
-        db 132, 2, 0, 0
-        db 143, 3, 1, 0
-        db 156, 2, 0, 0
-        db 171, 3, 1, 0
-        db 110, 5, 0, 0
-        db 126, 6, 1, 0
-        db 146, 7, 0, 0
-        db 168, 5, 1, 0
+        db 108, 3, 1, 0
+        db 118, 2, 0, 0
+        db 128, 3, 1, 0
+        db 138, 2, 0, 0
+        db 148, 3, 1, 0
+        db 160, 2, 0, 0
+        db 174, 3, 1, 0
+        ; 4 signs/flags
+        db 104, 5, 0, 0
+        db 122, 7, 1, 0
+        db 150, 5, 1, 0
+        db 166, 7, 0, 0
+        ; 16 animated crowd spectators (type 8..10, palette schemes 2..9)
+        db 100, 8, 0, 2
+        db 103, 8, 1, 3
+        db 107, 8, 0, 4
+        db 111, 8, 1, 5
+        db 115, 8, 0, 6
+        db 119, 8, 1, 7
+        db 123, 8, 0, 8
+        db 127, 8, 1, 9
+        db 131, 8, 0, 2
+        db 136, 8, 1, 3
+        db 141, 8, 0, 4
+        db 147, 8, 1, 5
+        db 153, 8, 0, 6
+        db 160, 8, 1, 7
+        db 168, 8, 0, 8
+        db 177, 8, 1, 9
 
 init_dash_data:
         db 100, 116, 134, 154, 176, 190
 
 lane_tbl:      db 0, 1, 2, 3, 4, 0, 1, 2
+crowd_cycle:   db 0, 1, 2, 0, 1, 2, 0, 1
 dash_x_tbl:    db 120, 112, 96, 88   ; 128 - 8*scale (scale 1,2,4,8)
 
 ; sound sequences: lo, hi, vol, dur (frames), 0xFF
@@ -2261,7 +2836,6 @@ seq_finish:
 l2_pal_data:   INCBIN "../assets/l2_pal.bin"
 spr_pal_data:  INCBIN "../assets/spr_pal.bin"
 tile_pal_data: INCBIN "../assets/tile_pal.bin"
-spr_pat_data:  INCBIN "../assets/spr_pat.bin"
 font_data:     INCBIN "../assets/font.bin"
 bg_rle_data:   INCBIN "../assets/bg.rle"
 copper_data:   INCBIN "../assets/copper.bin"
@@ -2340,10 +2914,31 @@ dash_scale:     db 0
 dash_yscale:    db 0
 spr_ptr:        dw 0
 opps:           ds 36
-props:          ds 48
+props:          ds 112
 dash_y:         ds 8
-spr_buf:        ds 135
-cu_buf:         ds 538
+spr_buf:        ds 240
+
+; ---- elevation (hills/valleys) + ranking screen vars ----
+elev_now:       db 0
+elev_target:    db 0
+elev_idx:       db 0
+stage_hills:    db 0
+vert_off:       ds 72
+prev_rank:      db 0
+in_rank_edge:   db 0
+rank_after_finish: db 0
+pending_draw:   db 0
+gc_secs:        ds 14
+rank_of:        ds 7
+time_r:         dw 0
+rank_r:         db 0
+rank_k:         db 0
+rank_cnt:       db 0
+rank_pos:       db 0
+rank_r2:        db 0
+tm_secs:        db 0
+gc_i:           db 0
+stage_secs_w:   dw 0
 
 ; ----------------------------------------------------------------------------
 ; Extra data in bank 0 (mapped at 0xC000 after the init restores MMU)
@@ -2353,3 +2948,18 @@ map_rle_data:
         INCBIN "../assets/map.rle"
 map_rle_end:
 map_rle_len     EQU map_rle_end - map_rle_data
+rank_rle_data:
+        INCBIN "../assets/rank.rle"
+rank_rle_end:
+rank_rle_len    EQU rank_rle_end - rank_rle_data
+
+        ORG 0xD200
+copper_dyn:       INCBIN "../assets/copper_dyn.bin"
+elev_hill_data:   INCBIN "../assets/elev_hill.bin"
+elev_valley_data: INCBIN "../assets/elev_valley.bin"
+
+        ORG 0xE000
+spr_pat_data:
+        INCBIN "../assets/spr_pat.bin"
+spr_pat_end:
+spr_pat_len     EQU spr_pat_end - spr_pat_data
