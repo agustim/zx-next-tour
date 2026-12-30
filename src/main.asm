@@ -42,6 +42,8 @@ isr:
 init:
         di
         ld sp, 0x7F00
+        xor a
+        out (0xFE), a            ; border black (also after NEX loader)
 
         nextreg 0x07, 1          ; 7 MHz turbo (plenty of headroom; faster emulator)
 

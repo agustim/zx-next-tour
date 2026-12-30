@@ -135,8 +135,12 @@ Mapa de fitxers
 ---------------
 - src/main.asm          codi complet; la imatge principal cap < 16 KiB de banc 2
                         i a partir de 0xC000 (banc 0) hi ha map.rle (amb ORG 0xC000)
+- README.md             guia en català: què és, com està fet, com provar-lo al
+                        navegador/emulador i com executar-lo en Next/N-Go real
 - tools/gen_assets.py   generador pur Python (sense PIL/numpy) d'assets i
                         previsualitzacions PNG (tools/out/)
+- tools/nex_hardware.py copia build/main.nex -> build/tour.nex posant
+                        ramRequired=0 (768 KB) i border=0 al header NEX
 - assets/bg.rle         fons de cursa Layer 2 comprimit (PackBits per blocs de 16K)
 - assets/map.rle        mapa d'etapes Layer 2 comprimit (bancs 12..14)
 - assets/rank.rle       fons de la classificació Layer 2 (768 B, bancs 15..17)
@@ -502,6 +506,31 @@ Descripció:
     climb, descent, ranking, finish ("PRESS SPACE FOR RANKING").
   - Commits: feat(assets) públic+rank+pujades, feat(game) pujades+ranking+
     públic, test ranking, docs bitàcola+captures.
+
+2026-12-30 — 15. README i suport per a ZX Spectrum Next / N-Go reals
+---------------------------------------------------------------------
+Descripció:
+  - Escrit README.md en català amb: descripció del joc i controls, taula
+    d'etapes, arquitectura de maquinari i mapa de memòria, explicació de
+    corbes/pujades/classificació/públic, com generar assets, com compilar i
+    provar amb `zxs` (build/test/verify/preview/run/wav), i instruccions
+    pas a pas per a maquinari real (SD FAT32, navegador NextZXOS o
+    `.nexload`, teclat/Kempston, 50 Hz, resetejar per eixir).
+  - `zxs build --nex` emet NEX V1.2 amb header estàndard però amb
+    ramRequired=1 (1792 KB) i border=7 per defecte. Afegit
+    tools/nex_hardware.py que copia build/main.nex a build/tour.nex i
+    canvia només els bytes 8 (ramRequired 1->0, 768 KB) i 11 (border 7->0)
+    del header; el joc només usa bancs 0,2,5 i 9..17 (<300 KB). Així
+    tour.nex pot córrer en un Next de 1 MB (768 KB útils) i en N-Go/Next
+    de 2 MB.
+  - Afegit `xor a; out (0xFE),a` a l'inici d'init perquè el border sigui
+    negre també després del carregador NEX (abans quedava el border 7 del
+    header fins que alguna cosa el tocava).
+  - Verificat: `zxs verify --json` exit 0 (build OK, run 300 frames
+    haltSynced=true, overrunFrames=0, tests 8/8); build/main.bin 27.392 B;
+    build/main.nex i build/tour.nex 33.280 B; `zxs run --machine zxnext
+    --nex build/tour.nex --frames 100 --keys "40:SPACE*2"` status ok,
+    haltSynced=true, 0 overruns.
 
 Pendent / següents passos (idees, res obligatori)
 -------------------------------------------------
