@@ -158,7 +158,7 @@ El build **no** necessita executar el generador: els assets ja són al repo.
 ### Historial d'enginyeria
 
 El fitxer [`bitacora.txt`](bitacora.txt) conté el registre cronològic complet
-de cada pas (18 entrades): decisions de maquinari, bugs trobats, càlculs de
+de cada pas (19 entrades): decisions de maquinari, bugs trobats, càlculs de
 temps de frame, comandes de verificació i resultats. És la referència per
 continuar el projecte.
 

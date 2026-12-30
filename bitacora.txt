@@ -69,11 +69,12 @@ Estat actual: JUGABLE I VERIFICAT
 
 Entorn i comandes clau
 ----------------------
-- Toolkit: /home/agusti/Projects/personal/zx-vibes (zxs 0.8.0; el binari al
-  PATH apunta a packages/toolkit/bin/zxs.js del repo local).
-- Directori del joc: /home/agusti/Projects/personal/spectrum-games/tour
+- Toolkit: `zx-vibes` (https://github.com/agustim/zx-vibes; zxs 0.8.0,
+  cal tenir el binari `zxs` al PATH).
+- Directori del joc: arrel del repositori `zx-next-tour`
+  (https://github.com/agustim/zx-next-tour).
 - Cicle de treball:
-    cd tour
+    cd zx-next-tour
     zxs build --json
     zxs build --nex --json
     zxs test tests --json
@@ -190,8 +191,8 @@ Historial d'entrades
 2026-12-29 — 01. Scaffold inicial del projecte Next
 ----------------------------------------------------
 Descripció:
-  Creat tour amb `zxs new tour --template next` dins
-  /home/agusti/Projects/personal/spectrum-games. Genera zx.config.json
+  Creat el projecte amb `zxs new tour --template next` dins el directori
+  de projectes local. Genera zx.config.json
   (machine zxnext, entry src/main.asm, org 0x8000), src/main.asm starter,
   tests/smoke.test.json, AGENTS.md/CLAUDE.md. Verificat amb
   `zxs verify --json` (OK, 300 frames, haltSynced, overrun 0). Repo git
@@ -611,10 +612,22 @@ Descripció:
 2026-12-30 — 18. README sense paths absoluts i amb URLs dels repositoris
 ---------------------------------------------------------------------------
 Descripció:
-  - Substituït el path local de zx-vibes i la referència relativa
-    `../zx-vibes` per enllaços a https://github.com/agustim/zx-vibes i
+  - Substituït el path local de zx-vibes i la referència relativa entre
+    repositoris per enllaços a https://github.com/agustim/zx-vibes i
     https://github.com/agustim/zx-next-tour, amb instrucció de clonat.
   - Canviat "Des del directori tour/" per "Des de l'arrel del repositori" i
     l'arrel del diagrama d'estructura a `zx-next-tour/` perquè el README
     funcioni en qualsevol clon.
-  - Verificat amb `grep`: cap `/home`, `../` ni `tour/` local a README.md.
+  - Verificat amb `grep`: cap ruta absoluta ni relativa local a README.md.
+
+2026-12-30 — 19. Bitacora sense paths absoluts ni locals
+---------------------------------------------------------------------------
+Descripció:
+  - Revisada tota la bitacora i substituïts els paths absoluts del toolkit i
+    del directori del joc per les URLs de https://github.com/agustim/zx-vibes
+    i https://github.com/agustim/zx-next-tour.
+  - Canviat el cicle de treball a `cd zx-next-tour` i l'entrada 01 perquè no
+    depengui del directori personal on es va crear el projecte.
+  - Reformulada l'entrada 18 perquè no citi rutes literals locals.
+  - Verificat amb una cerca de rutes absolutes i referències entre
+    repositoris al fitxer: 0 coincidències.
