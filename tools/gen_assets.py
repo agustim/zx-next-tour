@@ -5,6 +5,7 @@ Genera, sense dependencies externes:
   assets/bg.rle         fons de cursa 256x192 comprimit PackBits per blocs de
                         16384 bytes (3 bancs de Layer 2)
   assets/map.rle        mapa d'etapes 256x192 comprimit igual (bancs 12..14)
+  assets/rank.rle       fons de la classificacio general (bancs 15..17)
   assets/map_markers.bin coordenades (x,y) dels 5 marcadors d'etapa
   assets/curve_shape.bin perfil quadratic de corba per a les files 96..127
   assets/l2_pal.bin     paleta Layer 2 (256 entrades x 2 bytes, format 0x44)
@@ -12,8 +13,12 @@ Genera, sense dependencies externes:
   assets/spr_pat.bin    patrons 16x16x8bpp (slots 0..7)
   assets/font.bin       tipus de lletra 8x8 1bpp (ASCII 32..95, 64 glifs)
   assets/tile_pal.bin   paleta del tilemap (32 entrades: parells transparent/color)
-  assets/copper.bin     copper: degradat del sol (66..99) + scroll X per linia
-                        (96..127) amb placeholders que el joc reescriu
+  assets/copper.bin     copper (764 B): degradat del sol (66..99), scroll X
+                        per linia (96..127) i scroll Y cada 2 linies (48..190)
+  assets/copper_dyn.bin taula dels 104 valors dinamics del copper (adreca,
+                        tipus X/Y i index) per actualitzar-los un a un
+  assets/elev_hill.bin  perfil de pujada (pes per a files parells 48..190)
+  assets/elev_valley.bin perfil de baixada (pes per a files parells 48..190)
   assets/gap_y.bin      taula gap(0..255 metres) -> coordenada Y de pantalla
   tools/out/*.png       previsualitzacions (no necessaries per compilar)
 
@@ -549,6 +554,40 @@ with open(os.path.join(ASSETS, "map_markers.bin"), "wb") as f:
         f.write(bytes((mx, my)))
 print(f"map raw={len(mp_flat)} rle={len(map_rle)} ({100*len(map_rle)/len(mp_flat):.1f}%)")
 
+# ---------------------------------------------------------------------------
+# Fons de la pantalla de classificació (bancs 15..17)
+# ---------------------------------------------------------------------------
+RANKCOL = {
+    "dark": add_l2(0, 0, 2),
+    "band": add_l2(0, 0, 1),
+    "stripe": add_l2(0, 1, 3),
+    "red": add_l2(2, 0, 1),
+    "gold": add_l2(7, 6, 1),
+}
+rk = [[RANKCOL["dark"]] * W for _ in range(H)]
+for y in range(H):
+    row = rk[y]
+    if y < 16:
+        col = RANKCOL["red"]
+    elif y < 24:
+        col = RANKCOL["band"]
+    elif y < 32:
+        col = RANKCOL["dark"]
+    elif y < 168:
+        col = RANKCOL["stripe"] if ((y - 32) // 16) % 2 == 0 else RANKCOL["dark"]
+    else:
+        col = RANKCOL["band"]
+    for x in range(W):
+        row[x] = col
+for x in range(W):
+    rk[14][x] = RANKCOL["gold"]
+    rk[15][x] = RANKCOL["gold"]
+rank_flat = bytes(rk[y][x] for y in range(H) for x in range(W))
+rank_rle = packbits(rank_flat)
+with open(os.path.join(ASSETS, "rank.rle"), "wb") as f:
+    f.write(rank_rle)
+print(f"rank raw={len(rank_flat)} rle={len(rank_rle)} ({100*len(rank_rle)/len(rank_flat):.1f}%)")
+
 # Perfil de corba: desplaçament horitzontal per fila (y=96..127)
 curve_shape = bytearray()
 for t in range(32):
@@ -818,7 +857,62 @@ FLAG = normalize_pattern([
     "..6.............",
 ])
 
-PATTERNS = [RIDER_A, RIDER_B, TREE, TREE2, DASH, SIGN, SPECTATOR, FLAG]
+CROWD_A = normalize_pattern([
+    "................",
+    "..7..........7..",
+    "..7...CCCC...7..",
+    "..7..BBBBBB..7..",
+    "..6..677776..6..",
+    "..6..677776..6..",
+    "..6...7777...6..",
+    "..9..999999..9..",
+    ".999.99AA99.999.",
+    ".999999AA999999.",
+    "..99.999999.99..",
+    "....99999999....",
+    "....DDDDDDDD....",
+    ".....DD..DD.....",
+    "....EE....EE....",
+    "................",
+])
+CROWD_B = normalize_pattern([
+    "................",
+    "......CCCC......",
+    ".....BBBBBB.....",
+    ".....677776.....",
+    ".....677776.....",
+    "......7777......",
+    "....99999999....",
+    "...999AAAA999...",
+    "..6999AAAA9996..",
+    "..699999999996..",
+    "...9999999999...",
+    "....99999999....",
+    "....DDDDDDDD....",
+    ".....DD..DD.....",
+    "....EE....EE....",
+    "................",
+])
+CROWD_C = normalize_pattern([
+    "................",
+    "..7.............",
+    "..7...CCCC......",
+    "..7..BBBBBB.....",
+    "..6..677776.....",
+    "..6..677776.....",
+    "..7...7777......",
+    "..9..99999999...",
+    "..9.99AAAA99....",
+    "..9999AAAA999...",
+    "...9999999999...",
+    "....99999999....",
+    "....DDDDDDDD....",
+    ".....DD..DD.....",
+    "....EE....EE....",
+    "................",
+])
+PATTERNS = [RIDER_A, RIDER_B, TREE, TREE2, DASH, SIGN, SPECTATOR, FLAG,
+            CROWD_A, CROWD_B, CROWD_C]
 with open(os.path.join(ASSETS, "spr_pat.bin"), "wb") as f:
     for p in PATTERNS:
         for row in p:
@@ -931,17 +1025,17 @@ with open(os.path.join(ASSETS, "tile_pal.bin"), "wb") as f:
 
 # ---------------------------------------------------------------------------
 # Programa de copper:
-#   - línia 0: scroll X = 0
+#   - línia 0: scroll X = 0, scroll Y = 0
 #   - línies 66..99: degradat del sol (paleta 240 cos, 241 halo)
-#   - línies 96..127: scroll X per línia (corbes de la carretera), amb
-#     placeholders a 0 que el joc reescriu cada frame a cu_buf
+#   - línies 80..191: scroll Y per línia (pujades/baixades), placeholders a 0
+#   - línies 96..127: scroll X per línia (corbes), placeholders a 0
 #   - línia 128: scroll X = 0
-# Offsets dels bytes de valor del scroll (verificats més avall):
-#   t=0..3  -> 377, 391, 405, 419  (línies 96..99, stride 14)
-#   t=4..31 -> 423, 427, ..., 531  (línies 100..127, stride 4)
+# Es generen també les taules d'offsets (16-bit LE) dels bytes de valor perquè
+# el joc els pugui apedaçar cada frame dins cu_buf.
 # ---------------------------------------------------------------------------
 copper = bytearray()
-scroll_offsets = []
+x_offsets = []
+y_offsets = []
 
 
 def emit_wait(line, h=0):
@@ -949,10 +1043,10 @@ def emit_wait(line, h=0):
     copper.append(line & 0xFF)
 
 
-def emit_move(reg, val, track_scroll=False):
+def emit_move(reg, val, tracker=None):
     copper.append(reg & 0x7F)
-    if track_scroll:
-        scroll_offsets.append(len(copper))
+    if tracker is not None:
+        tracker.append(len(copper))
     copper.append(val & 0xFF)
 
 
@@ -969,25 +1063,63 @@ def emit_sun(line):
 
 emit_wait(0)
 emit_move(0x16, 0)
-for ln in range(66, 96):
+emit_move(0x17, 0)
+for ln in range(48, 192):
+    even = (ln % 2 == 0)
+    need_wait = (48 <= ln <= 65 and even) or (66 <= ln <= 127) or (128 <= ln <= 191 and even)
+    if not need_wait:
+        continue
     emit_wait(ln)
-    emit_sun(ln)
-for ln in range(96, 100):
-    emit_wait(ln)
-    emit_sun(ln)
-    emit_move(0x16, 0, track_scroll=True)
-for ln in range(100, 128):
-    emit_wait(ln)
-    emit_move(0x16, 0, track_scroll=True)
-emit_wait(128)
-emit_move(0x16, 0)
+    if even:
+        emit_move(0x17, 0, y_offsets)   # Y warp held for 2 scanlines
+    if 66 <= ln <= 99:
+        emit_sun(ln)
+    if 96 <= ln <= 127:
+        emit_move(0x16, 0, x_offsets)
+    if ln == 128:
+        emit_move(0x16, 0)
 copper += bytes([0xFF, 0xFF])  # HALT
-expected_first4 = [377, 391, 405, 419]
-assert scroll_offsets[:4] == expected_first4, scroll_offsets[:4]
-assert scroll_offsets[4:] == [423 + 4 * i for i in range(28)], scroll_offsets[4:]
+assert len(x_offsets) == 32, len(x_offsets)
+assert len(y_offsets) == 72, len(y_offsets)
 with open(os.path.join(ASSETS, "copper.bin"), "wb") as f:
     f.write(copper)
-print(f"copper={len(copper)} bytes")
+# Taula de valors dinàmics ordenada per adreça: kind (0=X curve_off,
+# 1=Y vert_off), índex dins la taula font, offset little-endian dins copper.
+dyn = [(off, 0, i) for i, off in enumerate(x_offsets)]
+dyn += [(off, 1, i) for i, off in enumerate(y_offsets)]
+dyn.sort()
+with open(os.path.join(ASSETS, "copper_dyn.bin"), "wb") as f:
+    for off, kind, idx in dyn:
+        f.write(bytes((kind, idx, off & 0xFF, (off >> 8) & 0xFF)))
+print(f"copper={len(copper)} bytes, dynamic entries={len(dyn)}")
+
+# Perfils de desplaçament vertical (pes 0..255) per a files parells 48..190
+# (el scroll Y s'aplica en bandes de 2 línies):
+#  - hill: la carretera puja (files distants comprimides; terreny per sobre
+#    de l'horitzó, com un cim)
+#  - valley: la carretera baixa (files distants allargades cap avall)
+hill_prof = bytearray()
+valley_prof = bytearray()
+for i in range(72):
+    ln = 48 + 2 * i
+    if ln <= 96:
+        fh = (ln - 48) / 48.0
+    elif ln <= 132:
+        fh = 1.0
+    else:
+        fh = max(0.0, (191 - ln) / (191 - 132))
+    if ln <= 96:
+        fv = 0.0
+    elif ln <= 160:
+        fv = (ln - 96) / 64.0
+    else:
+        fv = max(0.0, (191 - ln) / (191 - 160))
+    hill_prof.append(int(round(max(0.0, min(1.0, fh)) * 255)))
+    valley_prof.append(int(round(max(0.0, min(1.0, fv)) * 255)))
+with open(os.path.join(ASSETS, "elev_hill.bin"), "wb") as f:
+    f.write(hill_prof)
+with open(os.path.join(ASSETS, "elev_valley.bin"), "wb") as f:
+    f.write(valley_prof)
 
 # ---------------------------------------------------------------------------
 # Taula gap -> Y de pantalla (0..255 metres per davant del jugador)
@@ -1049,12 +1181,28 @@ for y in range(H):
         mpix.append(row)
 write_png(os.path.join(OUT, "map_preview.png"), W * SCALE, H * SCALE, mpix)
 
+# preview de la pantalla de classificació a 2x
+rpix = []
+for y in range(H):
+    row = []
+    for x in range(W):
+        c = rgb_of(l2_pal[rk[y][x]])
+        row.extend([c] * SCALE)
+    for _ in range(SCALE):
+        rpix.append(row)
+write_png(os.path.join(OUT, "rank_preview.png"), W * SCALE, H * SCALE, rpix)
+
 # preview d'sprites: graella de patrons amb l'esquema 1 (lider) i 0 per props
 PS = 4
 cols = len(PATTERNS)
 sheet = [[(30, 30, 40)] * (cols * 16 * PS) for _ in range(16 * PS * 3)]
 for idx, pat in enumerate(PATTERNS):
-    schemes_to_show = [0] if idx >= 2 else [1, 2, 3]
+    if idx < 2:
+        schemes_to_show = [1, 2, 3]
+    elif idx >= 8:
+        schemes_to_show = [2, 4, 6]
+    else:
+        schemes_to_show = [0]
     for si, sch in enumerate(schemes_to_show):
         oy = si * 16 * PS
         ox = idx * 16 * PS
