@@ -24,25 +24,41 @@ Estat actual: JUGABLE I VERIFICAT
 - `zxs build --nex --json` genera build/main.nex; `zxs run --machine zxnext
   --nex build/main.nex --frames 70 --keys "40:SPACE*2"` arrenca bé i arriba
   al mapa (haltSynced, 0 overruns).
-- Captures finals a docs/screenshots/{title,map,race,curve,finish}.png
-  (scale 3, border).
-- Flux: TÍTOL (SPACE) -> MAPA D'ETAPES (Z/X triar, SPACE començar) ->
-  CURSA -> FINISH! (SPACE) -> MAPA amb la següent etapa seleccionada
+- Captures finals a docs/screenshots/{title,map,race,curve,climb,descent,
+  ranking,finish}.png (scale 3, border).
+- Flux: TÍTOL (SPACE) -> MAPA D'ETAPES (Z/X triar, SPACE començar,
+  M veure classificació) -> CURSA -> FINISH! (SPACE) ->
+  CLASSIFICACIO GENERAL (SPACE) -> MAPA amb la següent etapa seleccionada
   (les etapes completades surten en cian al mapa). En acabar l'etapa 5 el
   mapa queda amb la 5 seleccionada.
 - Controls: Z o O (esquerra), X o P (dreta), SPACE (start / esprintar /
-  confirmar), també Kempston (esquerra/dreta/foc). SPACE mantingut en cursa
-  = esprint (gasta stamina).
+  confirmar), M (rankings des del mapa), també Kempston (esquerra/dreta/foc).
+  SPACE mantingut en cursa = esprint (gasta stamina).
 - HUD (tilemap, 3 files a dalt): DIST (m), POS (1..7), TIME mm:ss;
   SPD (km/h), STM (barra de 10 cel·les verda/vermella).
-- 5 etapes (stage_sel 0..4): PLA (400 m, corba 16), COSTES (550 m, 30),
-  PIRINEUS (700 m, 44), ALPS (800 m, 48), RIVIERA (1000 m, 34); cada etapa
-  afegeix +1..+4 km/h de bonus als rivals (stage_bonus_tbl).
-- La carretera gira: un patró de corbes de 16 segments (cada 40 m) es
-  multiplica per l'amplitud de l'etapa i es suavitza 1 px/frame; el
-  desplaçament horitzontal per fila (y 96..127) s'aplica amb el scroll X
-  del Layer 2 escrit pel copper línia a línia, i els sprites (rivals,
-  props, línies) reben el mateix offset (curve_off[y-96]).
+- 5 etapes (stage_sel 0..4): PLA (400 m, corba 16, pujades 16), COSTES
+  (550 m, 30, 26), PIRINEUS (700 m, 44, 40), ALPS (800 m, 48, 44), RIVIERA
+  (1000 m, 34, 30); cada etapa afegeix +1..+4 km/h de bonus als rivals
+  (stage_bonus_tbl).
+- La carretera gira i fa pujades/baixades: dos patrons de 16 segments (cada
+  40 m, curve_pattern i elev_pattern) es multipliquen per l'amplitud de
+  l'etapa (stage_curve/stage_hills) i es suavitzen 1 px/frame.
+  * Corba: scroll X del Layer 2 línia a línia (96..127) + offset als
+    sprites (curve_off[y-96]).
+  * Pujada/baixada: scroll Y del Layer 2 cada 2 línies (48..190) amb
+    perfils hill (el terrain puja per sobre l'horitzó, cim) o valley (la
+    carretera cau cap avall, mai no mostreja cel). Quan elev_now>0 el
+    Layer 2 mostreja files més baixes (comprimeix distància) i quan <0 les
+    allarga; el copper només actualitza els 104 valors dinàmics.
+- Públic animat: 16 espectadors a les cures (slots de sprite 8/9/10, 3 poses
+  que ciclen amb frame_ctr i palette offsets 2..9), més 8 arbres, 4
+  senyals/banderes i 6 línies centrals.
+- Classificació general acumulada: gc_secs[0..6] (0=TU, 1..6=LEBLANC,
+  MOREAU, DURAND, LEROY, SIMON, BERNARD). En acabar cada etapa gc_update
+  suma el temps del jugador i estima el dels rivals segons el gap
+  (gap_hi/6 s més ràpid si van al davant); compute_ranks ordena i la
+  pantalla CLASSIFICACIO GENERAL (estat 4, fons bancs 15..17) mostra
+  POS/CORREDOR/TEMPS mm:ss acumulat.
 - Mecànica: 6 rivals amb gap en metres (8.8 fix), carrils 0..4, velocitats
   34..44 (+ bonus d'etapa); avançar-los dona ding i millora POS; xocar amb
   un rival (mateix carril i gap ~0) dona xiulet de soroll, baixa la
@@ -123,21 +139,25 @@ Mapa de fitxers
                         previsualitzacions PNG (tools/out/)
 - assets/bg.rle         fons de cursa Layer 2 comprimit (PackBits per blocs de 16K)
 - assets/map.rle        mapa d'etapes Layer 2 comprimit (bancs 12..14)
+- assets/rank.rle       fons de la classificació Layer 2 (768 B, bancs 15..17)
 - assets/map_markers.bin coordenades (x,y) dels 5 marcadors d'etapa
 - assets/curve_shape.bin perfil quadratic de corba (32 bytes, files 96..127)
+- assets/elev_hill.bin / elev_valley.bin perfils de scroll Y (72 bytes)
+- assets/copper_dyn.bin taula dels 104 valors dinàmics del copper (704 B)
 - assets/l2_pal.bin     paleta Layer 2 (256 x 2 bytes per protocol 0x44)
 - assets/spr_pal.bin    paleta sprites (256 x 2 bytes)
 - assets/spr_pat.bin    patrons de sprites (8 x 256 bytes)
 - assets/font.bin       font 8x8 (64 glifs)
 - assets/tile_pal.bin   paleta tilemap (32 x 2 bytes)
-- assets/copper.bin     llista de copper (538 bytes): línia 0 scroll 0,
-                        sol 66..99, scroll X per línia 96..127, línia 128 scroll 0
+- assets/copper.bin     llista de copper (764 bytes): línia 0 scroll 0,
+                        sol 66..99, scroll X 96..127, scroll Y cada 2 línies
+                        48..190, línia 128 scroll X=0
 - assets/gap_y.bin      taula gap(0..255 m) -> Y pantalla (96+1056/(gap+24))
-- tests/*.test.json     smoke (títol), map (selecció d'etapa), race
-                        (inici+direcció+distància), sprint (esprint+stamina
-                        +canvi carril), stages (paràmetres d'etapa 3), finish
-                        (meta curta via setup stage_goals)
-- docs/screenshots/     title.png, map.png, race.png, curve.png, finish.png
+- tests/*.test.json     smoke, map, race, sprint, stages, finish, ranking
+                        (pantalla classificació) i ranking_next (tornada al
+                        mapa amb etapa avançada); 8 specs en total
+- docs/screenshots/     title.png, map.png, race.png, curve.png, climb.png,
+                        descent.png, ranking.png, finish.png
 - bitacora.txt          aquest document
 
 Variables RAM útils (etiquetes al SLD; adreces canvien si s'edita el codi!)
@@ -149,9 +169,13 @@ dist_m (16-bit, metres; objectiu goal_m=1000 per defecte, els tests el poden
 sobreescriure amb setup), dist_acc, crash_timer, overtakes, ahead (rivals
 per davant), secs/mins, pedal_frame, opps (6 x 6 bytes: gap_lo, gap_hi,
 speed, lane, pal, x), props (12 x 4: y, type, side, pad), dash_y (6),
-spr_buf (27 x 5), stage_sel (0..4), stage_done (bitmask), stage_curve,
-stage_bonus, curve_now/curve_target/curve_idx/curve_next_dist, curve_off[32],
-cu_buf (538 bytes, còpia de treball del copper), map_idx, rle_left, etc.
+spr_buf (48 x 5), stage_sel (0..4), stage_done (bitmask), stage_curve,
+stage_hills, stage_bonus, curve_now/curve_target/curve_idx/curve_next_dist,
+curve_off[32], elev_now/elev_target/elev_idx, vert_off[72], gc_secs[7 words],
+rank_of[7], pending_draw, rank_after_finish, map_idx, rle_left, etc.
+La feina grossa fora de banc 2 és a banc 0: map.rle, rank.rle, copper_dyn,
+elev_hill/valley i spr_pat (0xE000) perquè els patrons es pugen després de
+restaurar la MMU.
 Per llegir-les: `zxs symbols --json` i `zxs mem
 --state .zxs/x.zxstate read <addr>`. NO fer servir adreces fixes de la
 bitàcola: s'han de consultar al SLD.
@@ -388,21 +412,112 @@ Descripció:
   `zxs test tests --json` (6/6, readyAtFrame=26), captura
   docs/screenshots/map.png revisada visualment; `zxs verify --json` OK.
 
+2026-12-30 — 11. Pujades i baixades a la carretera (scroll Y + perfils)
+-----------------------------------------------------------------------
+Descripció:
+  - Afegit desplaçament vertical per línia (NextReg 0x17, scroll Y del
+    Layer 2) escrit pel copper cada 2 línies (files parells 48..190) per
+    simular pujades i baixades de muntanya. El copper s'ha reorganitzat:
+    línia 0 X=0/Y=0, sol 66..99, Y cada 2 línies 48..190, X 96..127, línia
+    128 X=0; 764 bytes.
+  - Perfils de pes 0..255 (assets/elev_hill.bin i elev_valley.bin, 72
+    valors per a files parells):
+      * hill (elev_now>0): rampa 48..96 -> 1, pla 96..132, baixada
+        132..191; la mostra de files més baixes comprimeix la distància i
+        el terreny pot aparèixer per sobre l'horitzó formant un cim
+        (delta màxim ~44 px amb elev_now=44).
+      * valley (elev_now<0): 0 fins a 96, rampa 96..160 -> 1, baixada
+        160..191; les files distants s'allarguen cap avall sense mostrejar
+        mai cel (s(y)=y+delta >= 96 garantit).
+    El valor escrit a 0x17 és delta si >=0, o delta+192 si <0 (mòdul 192).
+  - elev_pattern (16 valors signed -64..64) avança cada 40 m igual que
+    curve_pattern; target = pattern*stage_hills>>6 (pattern_scaled),
+    elev_now es suavitza ±1 px/frame. stage_hills_tbl = 16,26,40,44,30.
+    start_race carrega stage_hills i inicialitza elev_idx=(stage_sel*5)&15.
+  - Per rendiment, el copper ja no es puja sencer cada frame: només els
+    104 valors dinàmics (32 X + 72 Y) s'escriuen directament a memòria de
+    copper via 0x62 (mode 3 + bits alts, mateix mode -> no reseteja CPC),
+    0x61 (addr low) i 0x60 (dada), en ordre d'adreça creixent (taula
+    assets/copper_dyn.bin, 704 B). S'ha eliminat cu_buf (ara innecessari).
+  - Verificat visualment amb docs/screenshots/climb.png (etapa 4, cim clar
+    sobre l'horitzó) i descent.png (etapa 3, baixada); pitjor frame de
+    cursa ~110.000 T sobre 139.776 (29.600 T d'idle).
+
+2026-12-30 — 12. Classificació general acumulada (ranking amb títol)
+--------------------------------------------------------------------
+Descripció:
+  - Estat nou game_state=4 (pantalla CLASSIFICACIO GENERAL). Fons Layer 2
+    propi (assets/rank.rle, 768 B) descomprimit al boot als bancs 15,16,17
+    (pàgines 0x1E..0x23): capçalera grana, línia daurada i zebra blava.
+  - Dades: gc_secs[0..6] (words LE; 0=TU, 1..6=LEBLANC, MOREAU, DURAND,
+    LEROY, SIMON, BERNARD). Es mantenen acumulades durant la sessió.
+  - finish_enter crida gc_update(): suma al jugador mins*60+secs (mínim 1 s)
+    i estima cada rival segons el gap_hi en aquell moment:
+    rival = player - gap_hi/6 (si va al davant, acaba abans); els valors
+    negatius o <5 es limiten a 5 s. Després marca stage_done i neteja la
+    carretera amb curve_zero().
+  - Flux: FINISH! SPACE -> CLASSIFICACIO GENERAL (SPACE) -> MAPA amb
+    stage_sel avançada (si <4). Al mapa, la tecla M (row7 bit2, flanc
+    in_rank_edge) obre la classificació sense avançar etapa
+    (rank_after_finish=0). Z/X/SPACE al mapa es mantenen.
+  - Pantalla: títol "CLASSIFICACIO GENERAL" (groc), capçalera
+    "POS CORREDOR TEMPS" (cian), línia de guions, 7 files ordenades per
+    temps acumulat (compute_ranks amb desempat per índex), posició en groc,
+    nom i temps mm:ss (write_time_mmss amb divisió per 60), notes
+    "TEMPS ACUMULAT DE LES ETAPES" i "SPACE TORNAR AL MAPA".
+  - Les transicions pesades (enter_map/enter_ranking -> clear_full_hud de
+    24 files + redibuix) es reparteixen en dos frames amb pending_draw
+    (1=mapa, 2=ranking) per no superar el pressupost de frame a 7 MHz.
+  - Captura docs/screenshots/ranking.png; tests ranking.test.json (estat 4,
+    gc_secs>0) i ranking_next.test.json (SPACE -> mapa, stage_sel=1).
+
+2026-12-30 — 13. Públic animat als costats de la carretera
+----------------------------------------------------------
+Descripció:
+  - Tres patrons nous de sprite 16x16x8bpp (slots 8,9,10): espectador amb
+    braços amunt, braços avall i saludant; reutilitzen l'esquema de colors
+    de mallots via palette offset (2..9) per tenir samarretes de colors.
+  - props ampliats de 12 a 28 entrades (112 B): 8 arbres, 4 senyals/banderes
+    i 16 espectadors (type 8, side alternat, palette 2..9, y repartits
+    100..177). A update_props, si type>=8 la pose tria's amb
+    crowd_cycle[(frame_ctr>>2 + prop_idx)&7] (8..10) -> animació contínua.
+  - spr_buf ampliat a 48 sprites (240 B); clear_spr_buf neteja 239 bytes i
+    upload_sprites envia 240 bytes per port 0x57. Ocupació en cursa:
+    6 rivals + 28 props + 6 línies + jugador = 41 sprites.
+  - spr_pat.bin (ara 11 patrons = 2.816 B) mogut a banc 0 (0xE000) per
+    alliberar ~2,8 KiB del banc 2; es puja després de restaurar la MMU.
+  - Verificat a docs/screenshots/race.png, climb.png i descent.png: públic
+    amb poses i colors variats als dos vorals.
+
+2026-12-30 — 14. Verificació final (pujades, ranking, públic)
+-------------------------------------------------------------
+Descripció:
+  - `zxs test tests --json` -> 8/8 specs OK (readyAtFrame=36).
+  - `zxs verify --json` -> exit 0, build OK (0 errors), run 300 frames
+    haltSynced=true, overrunFrames=0 (pitjor frame del run de verificació
+    ~19,4k T; en cursa completa mesurat ~110,1k T amb ~29,6k T d'idle).
+  - `zxs build --nex --json` -> OK, build/main.nex; build/main.bin 27.392 B
+    (imatge principal < 0xC000 i dades a banc 0: map/rank/copper_dyn/elev/spr_pat).
+  - Captures actualitzades: title, map (amb "M RANKING"), race, curve,
+    climb, descent, ranking, finish ("PRESS SPACE FOR RANKING").
+  - Commits: feat(assets) públic+rank+pujades, feat(game) pujades+ranking+
+    públic, test ranking, docs bitàcola+captures.
+
 Pendent / següents passos (idees, res obligatori)
 -------------------------------------------------
-- El joc ja compleix l'objectiu, inclou corbes i mapa de 5 etapes, i
-  `zxs verify` passa net.
+- El joc ja compleix l'objectiu: corbes, pujades/baixades, mapa acurat de
+  França amb 5 etapes, classificació acumulada amb títol, públic animat,
+  HUD, so AY i corba de dificultat; `zxs verify` passa net (8 specs).
 - Possibles millores futures:
   * Fons/terrenys distints per etapa (ara comparteixen paisatge; canvien
-    distància, amplitud de corba i bonus de rivals).
-  * Pantalla de podi / classificació final amb temps i posició.
-  * Més esquemes o animacions de caiguda (patró extra) i braços al aire.
-  * Música AY contínua de fons (ara només hi ha efectes).
-  * Rècord de distància/temps persistent en una pàgina RAM lliure.
+    distància, corba, pujades i bonus de rivals).
+  * Podi final / mode campionat amb reinici de la classificació.
+  * Més música AY de fons (ara només fanfàrries i efectes).
+  * Rècord persistent en RAM/NextZXOS o pantalla de rècords.
 - Per continuar: editar src/main.asm o tools/gen_assets.py; si es toquen
   assets cal executar `python3 tools/gen_assets.py` i `zxs verify`.
-  Les adreces de variables són al SLD (`zxs symbols --json`); si s'edita
-  codi canvien (ara dist_m és 0xb1bc, stage_sel 0xb185, curve_off 0xb18e).
+  Les adreces de variables són al SLD (`zxs symbols --json`) i canvien amb
+  el codi (p. ex. dist_m ~0xaf75, gc_secs ~0xb174 en aquesta versió).
 
 2026-12-29 — 06. Servidor de previsualització engegat per provar el joc
 ----------------------------------------------------------------------
