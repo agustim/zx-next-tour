@@ -536,15 +536,16 @@ Pendent / següents passos (idees, res obligatori)
 -------------------------------------------------
 - El joc ja compleix l'objectiu: corbes, pujades/baixades, mapa acurat de
   França amb 5 etapes, classificació acumulada amb títol, públic animat,
-  HUD, so AY i corba de dificultat; `zxs verify` passa net (8 specs).
+  HUD, so AY i corba de dificultat; `zxs verify` passa net (10 specs).
 - Possibles millores futures:
   * Fons/terrenys distints per etapa (ara comparteixen paisatge; canvien
-    distància, corba, pujades i bonus de rivals).
-  * Podi final / mode campionat amb reinici de la classificació.
+    distància, corba, pujades i perfils de rivals).
+  * Podi amb mallots secundaris (muntanya, regularitat) i més cerimònia.
   * Més música AY de fons (ara només fanfàrries i efectes).
   * Rècord persistent en RAM/NextZXOS o pantalla de rècords.
-- Per continuar: editar src/main.asm o tools/gen_assets.py; si es toquen
-  assets cal executar `python3 tools/gen_assets.py` i `zxs verify`.
+- Per continuar: editar els mòduls sota src/ (main.asm, race.asm, data.asm,
+  etc.) o tools/gen_assets.py; si es toquen assets cal executar
+  `python3 tools/gen_assets.py` i `zxs verify`.
   Les adreces de variables són al SLD (`zxs symbols --json`) i canvien amb
   el codi (p. ex. dist_m ~0xaf75, gc_secs ~0xb174 en aquesta versió).
 
@@ -556,3 +557,53 @@ Descripció:
   El jugador arrenca al títol; prémer SPACE per començar, Z/X (o O/P)
   per dirigir i SPACE mantingut per esprintar. Amb --watch, qualsevol canvi
   a src/main.asm o assets es recompila i recarrega sol.
+
+2026-12-30 — 16. Rivals amb perfils per terreny, simulació real i codi modular
+---------------------------------------------------------------------------
+Descripció:
+  - Corregit el bug de posició: abans, en passar un rival (gap < -10 m), el
+    joc el reenviava a 90..121 m al davant, de manera que la posició tornava
+    a 7/7 sense que ningú et passes i la classificació deixava gairebé
+    sempre el jugador últim. Ara els 6 rivals es simulen tota l'etapa amb
+    gap continu (sense respawn), limitat a ±120 m per evitar el wrap del
+    byte alt; els rivals a més de 8 m enrere no es dibuixen (offscreen).
+  - Afegits perfils: LEBLANC/SIMON SPRINT, MOREAU/LEROY ESCALA,
+    DURAND/BERNARD ROULEU; base + bonus per etapa (PLA→esprint, COSTES i
+    RIVIERA→rouleur, PIRINEUS i ALPS→escala). La classificació mostra la
+    columna TIPUS. Sortida inicial enmig del grup (gaps -18..+24 m) en lloc
+    de 7/7.
+  - Temps estimat de rival a la classificació: gap/32 s (abans gap/6) i
+    mínim 1 s (abans 5 s), coherent amb els 32 m/s del joc.
+  - Programari dividit en mòduls sota src/ (main, rle, input, hud, road,
+    screens, race, render, audio, data, vars, bank0) units amb INCLUDE des
+    de src/main.asm; mateix binari de 27.392 B.
+  - Tests actualitzats: race (direcció esquerra per no xocar amb LEROY,
+    ahead=2) i stages (stage_hills=0x28 en lloc de stage_bonus).
+  - Verificat: `zxs verify --json` exit 0 (8/8 specs, haltSynced=true,
+    0 overruns); `zxs build --nex --json` OK; `python3 tools/nex_hardware.py`
+    (tour.nex 33.280 B, 768 KB, banks [0,2]); captures de cursa (POS 3/7) i
+    classificació amb TIPUS revisades a ull; tests/race i sprint sense xoc.
+
+2026-12-30 — 17. Podi final després de la 5a etapa i reinici de temporada
+---------------------------------------------------------------------------
+Descripció:
+  - Corregit el final de volta: en sortir de la classificació de l'etapa 5
+    (stage_sel=4) el joc ja no torna al mapa amb la 5a seleccionada, sinó
+    que entra al podi final (game_state=5). El podi mostra els tres primers
+    amb posició/nom/perfil/temps, tres sprites sobre blocs daurat/plata/
+    bronze i el campió amb el mallot groc (palette offset 1).
+  - Nou fons `assets/podium.rle` generat per `tools/gen_assets.py` i
+    descomprimit a l'init als bancs 18,19,20 (pàgines 0x24..0x29); afegit
+    `podium_rle_data` a 0xD500 dins el banc 0. L'init ara triga ~46 frames
+    (abans ~36) i continua dins del marge dels tests.
+  - Al podi, `SPACE` reinicia la temporada (stage_done=0, stage_sel=0,
+    gc_secs=0) i torna al títol amb el clip superior i el fons de cursa.
+  - Afegit avís `SPACE: PODI FINAL!` a la classificació quan s'acaba
+    l'etapa 5, i test `podium.test.json` (arriba a game_state=5) més
+    `podium_reset.test.json` (SPACE reinicia temporada).
+  - README actualitzat: controls, mapa de memòria (bancs 18..20), fons,
+    assets, 10 tests i captura `docs/screenshots/podium.png`.
+  - Verificat: `zxs verify --json` exit 0 (10/10 specs, haltSynced=true,
+    0 overruns); `zxs build --nex --json` OK; `python3 tools/nex_hardware.py`
+    (tour.nex 33.280 B, 768 KB, banks [0,2]); captura del podi revisada a
+    ull (TU 1r amb mallot groc, LEBLANC 2n, MOREAU 3r sobre els blocs).

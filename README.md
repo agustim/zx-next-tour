@@ -10,23 +10,27 @@ turbo de CPU i xip AY.
 ![Cursa](docs/screenshots/race.png)
 
 Més captures a [`docs/screenshots/`](docs/screenshots): títol, mapa
-d'etapes, corba, pujada, baixada, classificació general i final d'etapa.
+d'etapes, corba, pujada, baixada, classificació general, podi final i final
+d'etapa.
 
 ## Què inclou
 
 - **5 etapes** seleccionables des d'un mapa de França:
   PLA, COSTES, PIRINEUS, ALPS i RIVIERA, amb distància, amplitud de corba i
-  pujades/baixades pròpies, i rivals progressivament més ràpids.
+  pujades/baixades pròpies; cada etapa afavoreix un perfil de corredor
+  (esprint, escalada o rouleur).
 - **Carretera amb perspectiva 3D** que gira a esquerra/dreta i fa pujades i
   baixades de muntanya.
 - **6 rivals** (LEBLANC, MOREAU, DURAND, LEROY, SIMON, BERNARD) amb mallots
-  de colors, que avancen/marxen, es poden avançar o embestir.
+  de colors i un perfil propi (SPRINT, ESCALA o ROULEU) que els dona bonus o
+  penalització segons l'etapa. Es simulen tota la cursa sense teleports:
+  es poden avançar o embestir, i la posició només canvia quan algú et passa.
 - **Públic animat** a les cures (16 espectadors amb tres poses), a més
   d'arbres, senyals de quilòmetres i banderes.
 - **HUD** en tilemap: DIST, POS, TIME, SPD i barra d'estamina (STM).
 - **Classificació general acumulada** entre etapes, amb títol, posicions,
-  corredors i temps `mm:ss`; accessible en acabar cada etapa o amb la tecla
-  `M` des del mapa.
+  corredors, perfil (`TIPUS`) i temps `mm:ss`; accessible en acabar cada
+  etapa o amb la tecla `M` des del mapa.
 - **So AY**: fanfàrria d'inici i final, ding en avançar un rival i xiulet de
   caiguda.
 - **Precisió de maquinari**: el joc arrenca amb el seu propi handler IM 2
@@ -40,7 +44,8 @@ d'etapes, corba, pujada, baixada, classificació general i final d'etapa.
 | Girar a la dreta | `X` o `P` | Dreta |
 | Començar / esprintar / confirmar | `SPACE` | Foc |
 | Obrir la classificació (al mapa) | `M` | — |
-| Tornar al mapa (a la classificació) | `SPACE` o `M` | Foc |
+| Tornar al mapa / anar al podi | `SPACE` o `M` | Foc |
+| Nova temporada (al podi) | `SPACE` | Foc |
 
 - Al **títol**: `SPACE` obre el mapa d'etapes.
 - Al **mapa**: `Z`/`X` trien etapa, `SPACE` comença, `M` mostra la
@@ -50,14 +55,18 @@ d'etapes, corba, pujada, baixada, classificació general i final d'etapa.
 - Al **final d'etapa** (`FINISH!`): `SPACE` mostra la classificació
   actualitzada i, tornant a prémer `SPACE`, obre el mapa amb la següent
   etapa seleccionada (les completades surten en cian).
+- Després de la **cinquena etapa**, la classificació porta al **podi final**:
+  els tres primers pugen als blocs daurat/plata/bronze i el campió vesteix
+  el mallot groc. `SPACE` reinicia la temporada (etapes, classificació i
+  mallots) i torna al títol.
 
 ## Com està fet
 
-Tot el joc és **un sol fitxer d'assemblador** (`src/main.asm`) que genera un
-binari de 27.392 bytes, sense ROM ni llibreries externes. Els gràfics, mapes,
-paletes, sprites i el programa de copper es generen amb un script Python pur
-(`tools/gen_assets.py`, sense dependències) i es guarden comprimits a
-`assets/`.
+El codi és **assemblador Z80/Z80N modular** sota `src/` (`main.asm` inclou la
+resta de fitxers amb `INCLUDE`) i genera un binari de 27.392 bytes, sense ROM
+ni llibreries externes. Els gràfics, mapes, paletes, sprites i el programa de
+copper es generen amb un script Python pur (`tools/gen_assets.py`, sense
+dependències) i es guarden comprimits a `assets/`.
 
 ### Mapa de memòria
 
@@ -71,12 +80,13 @@ paletes, sprites i el programa de copper es generen amb un script Python pur
 | Bancs 9,10,11 | Fons de la cursa Layer 2 (256x192x8bpp) |
 | Bancs 12,13,14 | Fons del mapa d'etapes Layer 2 |
 | Bancs 15,16,17 | Fons de la classificació Layer 2 |
+| Bancs 18,19,20 | Fons del podi final Layer 2 |
 
 ### Maquinari aprofitat
 
 | Peça del Next | Ús al joc |
 |---|---|
-| **Layer 2 8bpp** (256x192) | Tres fons comprimits amb PackBits per blocs de 16 KiB: cursa (posta de sol amb serralada), mapa de França amb Còrsega, i fons zebrat de la classificació |
+| **Layer 2 8bpp** (256x192) | Quatre fons comprimits amb PackBits per blocs de 16 KiB: cursa (posta de sol amb serralada), mapa de França amb Còrsega, fons zebrat de la classificació i podi daurat/plata/bronze |
 | **Paleta de 9 bits** | 256 colors per Layer 2 (RGB333) i 16 esquemes de 16 colors per als sprites |
 | **Sprites hardware** | 11 patrons 16x16x8bpp; fins a 48 slots actius en cursa: 6 rivals (palette offset per mallot), 28 elements de voral, 6 línies centrals i el jugador; escalat X/Y independent i animació de pedaleig (2 frames), públic (3 poses) i bandera del mapa |
 | **Tilemap text 1-bit** | HUD de 3 files a dalt (DIST/POS/TIME/SPD/STM), text del mapa, números d'etapa i taula de classificació; clip window `0x1B` i prioritat USL (`0x15=0x11`) |
@@ -108,13 +118,13 @@ paletes, sprites i el programa de copper es generen amb un script Python pur
 
 ### Etapes
 
-| # | Nom | Distància | Corba | Pujades | Bonus rivals |
+| # | Nom | Distància | Corba | Pujades | Perfil dominant |
 |---|---|---|---|---|---|
-| 1 | PLA | 400 m | 16 | 16 | +0 km/h |
-| 2 | COSTES | 550 m | 30 | 26 | +1 km/h |
-| 3 | PIRINEUS | 700 m | 44 | 40 | +2 km/h |
-| 4 | ALPS | 800 m | 48 | 44 | +3 km/h |
-| 5 | RIVIERA | 1000 m | 34 | 30 | +4 km/h |
+| 1 | PLA | 400 m | 16 | 16 | SPRINT |
+| 2 | COSTES | 550 m | 30 | 26 | ROULEU |
+| 3 | PIRINEUS | 700 m | 44 | 40 | ESCALA |
+| 4 | ALPS | 800 m | 48 | 44 | ESCALA |
+| 5 | RIVIERA | 1000 m | 34 | 30 | ROULEU |
 
 ### Classificació general
 
@@ -122,11 +132,11 @@ paletes, sprites i el programa de copper es generen amb un script Python pur
   sessió (0 = TU, 1..6 = LEBLANC, MOREAU, DURAND, LEROY, SIMON, BERNARD).
 - En acabar l'etapa, `gc_update()` suma el temps del jugador (`mins*60+secs`,
   mínim 1 s) i estima el temps de cada rival a partir del gap en aquell
-  moment: si el rival va `gap_hi` metres al davant, acabà `gap_hi/6` segons
-  abans (i al revés); es limita a un mínim de 5 s.
+  moment: si el rival va `gap_hi` metres al davant, acabà `gap_hi/32` segons
+  abans (i al revés, a 32 m/s de joc); es limita a un mínim de 1 s.
 - `compute_ranks()` ordena per temps acumulat (desempat per ordre de
-  corredor) i la pantalla `CLASSIFICACIO GENERAL` mostra `POS`, `CORREDOR` i
-  `TEMPS` (`mm:ss`) amb el títol i la nota de temps acumulat.
+  corredor) i la pantalla `CLASSIFICACIO GENERAL` mostra `POS`, `CORREDOR`,
+  `TIPUS` i `TEMPS` (`mm:ss`) amb el títol i la nota de temps acumulat.
 
 ### Generació d'assets
 
@@ -137,8 +147,8 @@ a `tools/out/` (ignorades per git):
 python3 tools/gen_assets.py
 ```
 
-Produeix: fons de cursa, mapa de França i classificació comprimits
-(`bg.rle`, `map.rle`, `rank.rle`), paletes (`l2_pal.bin`, `spr_pal.bin`,
+Produeix: fons de cursa, mapa de França, classificació i podi comprimits
+(`bg.rle`, `map.rle`, `rank.rle`, `podium.rle`), paletes (`l2_pal.bin`, `spr_pal.bin`,
 `tile_pal.bin`), 11 patrons de sprite (`spr_pat.bin`), font 8x8
 (`font.bin`), programa de copper i taula de valors dinàmics
 (`copper.bin`, `copper_dyn.bin`), perfils de pujada/baixada
@@ -148,7 +158,7 @@ El build **no** necessita executar el generador: els assets ja són al repo.
 ### Historial d'enginyeria
 
 El fitxer [`bitacora.txt`](bitacora.txt) conté el registre cronològic complet
-de cada pas (15 entrades): decisions de maquinari, bugs trobats, càlculs de
+de cada pas (17 entrades): decisions de maquinari, bugs trobats, càlculs de
 temps de frame, comandes de verificació i resultats. És la referència per
 continuar el projecte.
 
@@ -167,8 +177,8 @@ Des del directori `tour/`:
 # Compilar el binari
 zxs build --json
 
-# Executar els 8 tests declaratius (títol, mapa, cursa, sprint, etapes,
-# final, classificació i tornada al mapa)
+# Executar els 10 tests declaratius (títol, mapa, cursa, sprint, etapes,
+# final, classificació, tornada al mapa, podi i reinici de temporada)
 zxs test tests --json
 
 # Verificació completa: build + run 300 frames + tots els tests
@@ -197,11 +207,12 @@ zxs run --frames 60 --keys "40:SPACE*2" --wav tour.wav --json
 ```
 
 Els tests `tests/*.test.json` esperen el flag `booted=0x5A` (l'init triga
-~36 frames a 7 MHz) amb `waitFor`, de manera que els temps de les tecles són
+~46 frames a 7 MHz) amb `waitFor`, de manera que els temps de les tecles són
 relatius a l'inici del joc. Els specs cobreixen: títol, mapa i selecció
 d'etapa, inici de cursa i direcció, esprint i stamina, paràmetres de l'etapa
 3, final d'etapa amb meta curta (`setup` sobre `stage_goals`), pantalla de
-classificació i retorn al mapa amb l'etapa avançada.
+classificació i retorn al mapa amb l'etapa avançada, podi final després de
+l'etapa 5 i reinici de la temporada.
 
 ## Com provar-ho en un ZX Spectrum Next o una N-Go
 
@@ -274,7 +285,7 @@ eixir i tornar al sistema, prem el botó de **reset** del Next/N-Go.
 - La màquina ha d'estar en un nucli Next estàndard amb Layer 2, sprites,
   tilemap i copper (qualsevol nucli oficial del Next o de la N-Go els té) i
   a **50 Hz** (PAL), que és la freqüència amb què està sincronitzat el joc.
-- Requisits de memòria: el joc usa els bancs 0, 2, 5 i 9..17 (menys de
+- Requisits de memòria: el joc usa els bancs 0, 2, 5 i 9..20 (menys de
   300 KB), així que `tour.nex` (768 KB) funciona fins i tot en un Next de
   1 MB; `main.nex` demana 1792 KB només perquè és el valor per defecte del
   generador de NEX.
@@ -294,13 +305,24 @@ eixir i tornar al sistema, prem el botó de **reset** del Next/N-Go.
 
 ```text
 tour/
-├── src/main.asm          Codi complet del joc (Z80/Z80N)
+├── src/main.asm          Entrada, init, ISR IM 2 i bucle principal
+├── src/rle.asm           Descompressor Layer 2 PackBits
+├── src/input.asm         Teclat, Kempston i animació de pedaleig
+├── src/hud.asm           Escriptura al tilemap i finestres de clip
+├── src/road.asm          Corbes, copper, pujades/baixades (scroll X/Y)
+├── src/screens.asm       Mapa d'etapes, classificació, podi, títol i final
+├── src/race.asm          Cursa, rivals, voral, línies i HUD de cursa
+├── src/render.asm        Sprites hardware i actualització del HUD
+├── src/audio.asm         AY-3-8910 i efectes de so
+├── src/data.asm          Textos, taules d'etapes/rivals, assets binaris
+├── src/vars.asm          Variables RAM
+├── src/bank0.asm         Dades extra del banc 0 (0xC000..0xE000)
 ├── assets/               Gràfics, paletes, sprites, font, copper i perfils
 ├── tools/gen_assets.py   Generador d'assets (Python pur, sense deps)
 ├── tools/nex_hardware.py Copia build/main.nex -> build/tour.nex (768 KB)
-├── tests/                8 specs declaratius de zxs test
+├── tests/                10 specs declaratius de zxs test
 ├── docs/screenshots/     Captures reals (title, map, race, curve, climb,
-│                         descent, ranking, finish)
+│                         descent, ranking, podium, finish)
 ├── bitacora.txt          Registre cronològic de tot el desenvolupament
 ├── zx.config.json        Configuració zxs (machine zxnext, entry, org)
 └── README.md             Aquest fitxer

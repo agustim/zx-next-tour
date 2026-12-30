@@ -11,7 +11,7 @@
     { "type": "memEquals", "addr": "stage_sel", "hex": "02" },
     { "type": "memEquals", "addr": "goal_m", "hex": "BC02" },
     { "type": "memEquals", "addr": "stage_curve", "hex": "2C" },
-    { "type": "memEquals", "addr": "stage_bonus", "hex": "02" },
+    { "type": "memEquals", "addr": "stage_hills", "hex": "28" },
     { "type": "memInRange", "addr": "dist_m", "size": 2, "min": 40, "max": 200 }
   ]
 }

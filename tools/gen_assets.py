@@ -6,6 +6,7 @@ Genera, sense dependencies externes:
                         16384 bytes (3 bancs de Layer 2)
   assets/map.rle        mapa d'etapes 256x192 comprimit igual (bancs 12..14)
   assets/rank.rle       fons de la classificacio general (bancs 15..17)
+  assets/podium.rle     fons del podi final (bancs 18..20)
   assets/map_markers.bin coordenades (x,y) dels 5 marcadors d'etapa
   assets/curve_shape.bin perfil quadratic de corba per a les files 96..127
   assets/l2_pal.bin     paleta Layer 2 (256 entrades x 2 bytes, format 0x44)
@@ -587,6 +588,67 @@ rank_rle = packbits(rank_flat)
 with open(os.path.join(ASSETS, "rank.rle"), "wb") as f:
     f.write(rank_rle)
 print(f"rank raw={len(rank_flat)} rle={len(rank_rle)} ({100*len(rank_rle)/len(rank_flat):.1f}%)")
+
+# ---------------------------------------------------------------------------
+# Fons del podi final (bancs 18..20): tres blocs daurat/plata/bronze
+# ---------------------------------------------------------------------------
+PODCOL = {
+    "top": add_l2(0, 0, 3),
+    "mid": add_l2(0, 1, 4),
+    "floor": add_l2(1, 1, 2),
+    "gold": add_l2(7, 6, 1),
+    "gold_d": add_l2(4, 3, 0),
+    "silver": add_l2(5, 6, 6),
+    "silver_d": add_l2(3, 4, 5),
+    "bronze": add_l2(5, 3, 1),
+    "bronze_d": add_l2(3, 1, 0),
+    "pink": add_l2(7, 2, 5),
+}
+pd = [[PODCOL["top"]] * W for _ in range(H)]
+for y in range(H):
+    if y < 16:
+        col = PODCOL["top"]
+    elif y < 24:
+        col = PODCOL["pink"]
+    elif y < 32:
+        col = PODCOL["top"]
+    elif y < 64:
+        col = PODCOL["mid"]
+    elif y < 112:
+        col = PODCOL["top"]
+    elif y < 176:
+        col = PODCOL["floor"]
+    else:
+        col = PODCOL["top"]
+    for x in range(W):
+        pd[y][x] = col
+# confetti
+for i in range(90):
+    x = (i * 73 + 11) % W
+    y = 32 + (i * 29) % 78
+    pd[y][x] = (PODCOL["gold"], PODCOL["silver"], PODCOL["pink"])[i % 3]
+
+
+def pod_block(x0, x1, y0, fill, edge):
+    for y in range(y0, 176):
+        for x in range(x0, x1):
+            pd[y][x] = fill
+    for y in range(y0, 176):
+        pd[y][x0] = edge
+        pd[y][x1 - 1] = edge
+    for x in range(x0, x1):
+        pd[y0][x] = edge
+        pd[y0 + 1][x] = edge
+
+
+pod_block(24, 88, 128, PODCOL["silver"], PODCOL["silver_d"])
+pod_block(96, 160, 112, PODCOL["gold"], PODCOL["gold_d"])
+pod_block(168, 232, 144, PODCOL["bronze"], PODCOL["bronze_d"])
+pod_flat = bytes(pd[y][x] for y in range(H) for x in range(W))
+pod_rle = packbits(pod_flat)
+with open(os.path.join(ASSETS, "podium.rle"), "wb") as f:
+    f.write(pod_rle)
+print(f"podium raw={len(pod_flat)} rle={len(pod_rle)} ({100*len(pod_rle)/len(pod_flat):.1f}%)")
 
 # Perfil de corba: desplaçament horitzontal per fila (y=96..127)
 curve_shape = bytearray()
